@@ -260,20 +260,64 @@ function formatBytes(n){
   if(n>=1024*1024)return (n/(1024*1024)).toFixed(n>=10*1024*1024?0:1)+' ميغابايت';
   return Math.max(1,Math.round(n/1024))+' كيلوبايت';
 }
+// أنواع مسموحة لكل مسار رفع: حدّ ونوع منفصلان للصورة والفيديو
+// والصوت والشعار، تُفرض في الواجهة وقبل الرفع إلى Storage معًا.
+// فرضها خادميًا (file_size_limit/allowed_mime_types وسياسات الحاوية)
+// مرحلة Supabase لاحقة؛ التحقق العميل وحده لا يحمي التخزين.
+var UPLOAD_TYPES={
+  image:{exts:['png','jpg','jpeg','gif','webp'],mimes:['image/png','image/jpeg','image/gif','image/webp']},
+  watermark:{exts:['png','jpg','jpeg','webp'],mimes:['image/png','image/jpeg','image/webp']},
+  video:{exts:['mp4','webm','mov','m4v'],mimes:['video/mp4','video/webm','video/quicktime','video/x-m4v']},
+  audio:{exts:['mp3','wav','ogg','m4a','webm','aac'],mimes:['audio/mpeg','audio/wav','audio/x-wav','audio/ogg','audio/mp4','audio/x-m4a','audio/webm','audio/aac']}
+};
 function validateUploadFile(file,kind){
   if(!file)return 'ملف غير موجود';
+  var spec=UPLOAD_TYPES[kind];
+  if(!spec)return 'نوع رفع غير معروف';
   var name=(file.name||'').toLowerCase();
-  if(kind==='image'||kind==='watermark'){
-    if(/\.(heic|heif)$/.test(name)||/image\/(heic|heif)/.test(file.type||'')){
-      return 'صيغة HEIC/HEIF غير مدعومة في أغلب المتصفحات؛ حوّلها إلى JPG أو PNG أولًا';
-    }
-    if(!(file.type||'').startsWith('image/'))return 'الملف ليس صورة مدعومة';
+  if(/\.(heic|heif)$/.test(name)||/image\/(heic|heif)/.test(file.type||'')){
+    return 'صيغة HEIC/HEIF غير مدعومة في أغلب المتصفحات؛ حوّلها إلى JPG أو PNG أولًا';
   }
-  if(kind==='video'&&!(file.type||'').startsWith('video/'))return 'الملف ليس فيديو مدعومًا';
-  if(kind==='audio'&&!(file.type||'').startsWith('audio/'))return 'الملف ليس صوتًا مدعومًا';
+  var ext=name.indexOf('.')>-1?name.split('.').pop():'';
+  if(ext&&spec.exts.indexOf(ext)<0)return 'امتداد الملف (.'+ext+') غير مسموح لهذا النوع؛ المسموح: '+spec.exts.join('، ');
+  var mime=(file.type||'').split(';')[0].trim().toLowerCase();
+  if(mime&&spec.mimes.indexOf(mime)<0)return 'نوع الملف ('+mime+') غير مسموح لهذا المسار';
+  if(!mime&&!ext)return 'تعذّر التحقق من نوع الملف';
   var limit=FILE_LIMITS[kind];
-  if(limit&&file.size>limit)return 'حجم الملف '+formatBytes(file.size)+' أكبر من الحد '+formatBytes(limit);
+  if(limit&&file.size>limit)return 'حجم الملف '+formatBytes(file.size)+' أكبر من حد هذا النوع '+formatBytes(limit);
   return '';
+}
+// فحص توقيع أساسي (magic bytes) حتى لا نعتمد على MIME المتصفح وحده.
+// يعيد '' عند التطابق أو تعذّر القراءة، ورسالة عند تعارض واضح.
+async function validateUploadSignature(file,kind){
+  try{
+    if(!file||!file.slice)return '';
+    var buf=new Uint8Array(await file.slice(0,16).arrayBuffer());
+    if(buf.length<4)return 'الملف فارغ أو تالف';
+    function ascii(a,b){var t='';for(var i=a;i<b&&i<buf.length;i++)t+=String.fromCharCode(buf[i]);return t;}
+    var isPng=buf[0]===0x89&&ascii(1,4)==='PNG';
+    var isJpeg=buf[0]===0xFF&&buf[1]===0xD8;
+    var isGif=ascii(0,3)==='GIF';
+    var isWebp=ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP';
+    var isWav=ascii(0,4)==='RIFF'&&ascii(8,12)==='WAVE';
+    var isMp4=ascii(4,8)==='ftyp';
+    var isWebm=buf[0]===0x1A&&buf[1]===0x45&&buf[2]===0xDF&&buf[3]===0xA3;
+    var isMp3=ascii(0,3)==='ID3'||(buf[0]===0xFF&&(buf[1]&0xE0)===0xE0);
+    var isOgg=ascii(0,4)==='OggS';
+    if(kind==='image'||kind==='watermark'){
+      if(isPng||isJpeg||isGif||isWebp)return '';
+      return 'محتوى الملف لا يطابق صورة مدعومة (PNG/JPG/GIF/WebP)';
+    }
+    if(kind==='video'){
+      if(isMp4||isWebm)return '';
+      return 'محتوى الملف لا يطابق فيديو مدعومًا (MP4/WebM/MOV)';
+    }
+    if(kind==='audio'){
+      if(isMp3||isWav||isOgg||isMp4||isWebm)return '';
+      return 'محتوى الملف لا يطابق صوتًا مدعومًا (MP3/WAV/OGG/M4A/WebM)';
+    }
+    return '';
+  }catch(e){return '';}
 }
 
 // ===== حوارات داخلية عربية بدل prompt/confirm/alert =====
@@ -762,7 +806,7 @@ function captureState(){
         crop:i.crop,trim:i.trim,filter:i.filter,
         colorAdjust:normalizeColorAdjust(i.colorAdjust),
         sceneTransition:normalizeSceneTransition(i.sceneTransition),
-        sourceId:i.sourceId||null
+        sourceId:i.sourceId||null,storagePath:i.storagePath||null
       };
     }),
     currentSize:currentSize,currentTransition:currentTransition,currentLayout:currentLayout,
@@ -1122,6 +1166,8 @@ document.getElementById('imageInput').addEventListener('change',async function(e
       if(!kind)throw new Error('نوع ملف غير مدعوم');
       var problem=validateUploadFile(file,kind);
       if(problem)throw new Error(problem);
+      var sigProblem=await validateUploadSignature(file,kind);
+      if(sigProblem)throw new Error(sigProblem);
       if(file.type==='image/gif')warnings.push(file.name+': GIF المتحرك سيُستخدم كصورة ثابتة (أول إطار)');
       if(file.type==='image/png'&&file.size>1500000)warnings.push(file.name+': PNG كبير سيُحوّل إلى JPEG وقد تفقد الشفافية');
       if(kind==='image'){await loadImageFile(file);loaded++;}
@@ -2397,9 +2443,9 @@ window.setWmPos=function(pos,btn){
   btn.classList.add('active');
 };
 
-document.getElementById('wmImageInput').addEventListener('change',function(e){
+document.getElementById('wmImageInput').addEventListener('change',async function(e){
   var file=e.target.files[0];e.target.value='';if(!file)return;
-  var wmProblem=validateUploadFile(file,'watermark');
+  var wmProblem=validateUploadFile(file,'watermark')||await validateUploadSignature(file,'watermark');
   if(wmProblem){showToast(wmProblem);return;}
   var reader=new FileReader();
   reader.onload=function(ev){
@@ -2562,9 +2608,9 @@ window.deleteRecording=function(){
   updateInfo();pushHistory();showToast('تم حذف التسجيل');
 };
 
-document.getElementById('audioInput').addEventListener('change',function(e){
+document.getElementById('audioInput').addEventListener('change',async function(e){
   var f=e.target.files[0];e.target.value='';if(!f)return;
-  var problem=validateUploadFile(f,'audio');
+  var problem=validateUploadFile(f,'audio')||await validateUploadSignature(f,'audio');
   if(problem){showToast(problem);return;}
   audioUpload=f;selectedAudio='upload';
   document.getElementById('audioUploadName').textContent=f.name;
@@ -2579,9 +2625,9 @@ window.removeAudioUpload=function(){
   updateInfo();pushHistory();
 };
 
-document.getElementById('musicInput').addEventListener('change',function(e){
+document.getElementById('musicInput').addEventListener('change',async function(e){
   var f=e.target.files[0];e.target.value='';if(!f)return;
-  var problem=validateUploadFile(f,'audio');
+  var problem=validateUploadFile(f,'audio')||await validateUploadSignature(f,'audio');
   if(problem){showToast(problem);return;}
   musicFile=f;
   document.getElementById('musicName').textContent=f.name;
@@ -2928,7 +2974,7 @@ function collectProjectStoragePaths(data,ownerId){
   function addUrl(url){add(storagePathFromUrl(url,'audio'));}
   if(!data||typeof data!=='object')return out;
   var sp=data.storagePaths||{};
-  ['audio','video'].forEach(function(k){
+  ['audio','video','image'].forEach(function(k){
     var group=sp[k]||{};
     Object.keys(group).forEach(function(key){add(group[key]);});
   });
@@ -2939,7 +2985,9 @@ function collectProjectStoragePaths(data,ownerId){
   Object.keys(vu).forEach(function(k){addUrl(vu[k]);});
   if(data.watermark)addUrl(data.watermark.imageUrl);
   (Array.isArray(data.images)?data.images:[]).forEach(function(im){
-    if(im)addUrl(im.src);
+    if(!im)return;
+    add(im.storagePath);
+    addUrl(im.src);
   });
   return out;
 }
@@ -2988,8 +3036,8 @@ async function resolveStorageUrl(url,path){
   return url;
 }
 // نفس الرفع لكن يعيد المسار بجانب الرابط لحفظه في بيانات المشروع.
-async function uploadFileToStorageWithPath(fileOrBlob,prefix){
-  var url=await uploadFileToStorage(fileOrBlob,prefix);
+async function uploadFileToStorageWithPath(fileOrBlob,prefix,kind){
+  var url=await uploadFileToStorage(fileOrBlob,prefix,kind);
   return {url:url,path:storagePathFromUrl(url,'audio')};
 }
 // جلب Blob مع إعادة محاولة واحدة بعد فشل عابر.
@@ -3002,16 +3050,16 @@ async function fetchBlobWithRetry(url,label){
   throw lastErr||new Error('تعذر جلب '+(label||'الملف'));
 }
 
-async function uploadFileToStorage(fileOrBlob,prefix){
+async function uploadFileToStorage(fileOrBlob,prefix,kind){
   if(!fileOrBlob)return null;
-  if(fileOrBlob.size>FILE_LIMITS.video)throw new Error('الملف أكبر من حد الرفع '+formatBytes(FILE_LIMITS.video));
-  var ext='webm';
-  if(fileOrBlob.name){var parts=fileOrBlob.name.split('.');if(parts.length>1)ext=parts[parts.length-1];}
-  else if(fileOrBlob.type){
-    if(fileOrBlob.type.indexOf('mp4')>-1)ext='mp4';
-    else if(fileOrBlob.type.indexOf('webm')>-1)ext='webm';
-    else{var m=fileOrBlob.type.match(/\/([a-z0-9]+)/i);if(m&&m[1])ext=m[1];}
-  }
+  // حدّ ونوع بحسب مسار الرفع نفسه، لا حد الفيديو لكل الأنواع.
+  kind=kind||(prefix==='wm'?'watermark':(String(prefix).indexOf('video')===0?'video':(String(prefix).indexOf('image')===0?'image':'audio')));
+  var problem=validateUploadFile(fileOrBlob,kind);
+  if(problem)throw new Error(problem);
+  var sigProblem=await validateUploadSignature(fileOrBlob,kind);
+  if(sigProblem)throw new Error(sigProblem);
+  var extByMime={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/webm':'webm','audio/aac':'aac'};
+  var ext=extByMime[(fileOrBlob.type||'').split(';')[0].trim().toLowerCase()]||'bin';
   var fn=currentUser.id+'/'+prefix+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,10)+'.'+ext;
   var r=await sb.storage.from('audio').upload(fn,fileOrBlob,{contentType:fileOrBlob.type||'application/octet-stream',upsert:false});
   if(r.error)throw r.error;
@@ -3121,6 +3169,34 @@ async function saveProject(){
     }
     if(musicFile)await uploadAudioWithPath('music',musicFile,'music');
     else if(safeMediaUrl(lastLoadedAudioUrls.music))keepLoadedAudio('music');
+    // الصور إلى Storage بدل تضمين Data URL في JSON المشروع:
+    // صورة جديدة/قديمة مضمّنة تُرفع، وصورة محفوظة بمسار مملوك
+    // تبقى، وصورة منسوخة من مستخدم آخر تُنسخ لملكية الحالي.
+    var imageUrls={},imagePaths={};
+    for(var ii=0;ii<images.length;ii++){
+      var iit=images[ii];
+      if(iit.type==='video')continue;
+      if(isCancelled())throw new Error('تم الإلغاء');
+      var ownedPath=(iit.storagePath&&iit.storagePath.indexOf(currentUser.id+'/')===0)?iit.storagePath:storagePathFromUrl(iit.src,'audio');
+      if(ownedPath&&ownedPath.indexOf(currentUser.id+'/')===0&&safeImageUrl(iit.src)&&iit.src.indexOf('data:')!==0){
+        imageUrls[ii]=iit.src;imagePaths[ii]=ownedPath;continue;
+      }
+      showLoading('رفع صورة '+(ii+1)+'...');
+      try{
+        var imgBlob;
+        if(iit.src&&iit.src.indexOf('data:image/')===0){
+          imgBlob=await (await fetch(iit.src)).blob();
+        }else if(safeImageUrl(iit.src)){
+          var resolvedImg=await resolveStorageUrl(iit.src,iit.storagePath);
+          imgBlob=await withTimeout(fetchBlobWithRetry(resolvedImg,'الصورة'),40000,'انتهت مهلة جلب الصورة');
+        }else throw new Error('رابط الصورة غير صالح');
+        var iup=await uploadFileToStorageWithPath(imgBlob,'image-'+ii,'image');
+        if(iup.path)uploadedPaths.push(iup.path);
+        imageUrls[ii]=iup.url;imagePaths[ii]=iup.path;
+      }catch(e){
+        throw new Error('فشل رفع الصورة رقم '+(ii+1)+': '+((e&&e.message)||'خطأ في الرفع')+' — لم يُحفظ المشروع، أعد المحاولة');
+      }
+    }
     var videoUrls={},videoPaths={};
     for(var i=0;i<images.length;i++){
       if(isCancelled())throw new Error('تم الإلغاء');
@@ -3135,10 +3211,10 @@ async function saveProject(){
         } catch(e){
           throw new Error('فشل رفع الفيديو رقم '+(i+1)+': '+((e&&e.message)||'خطأ في الرفع')+' — لم يُحفظ المشروع، أعد المحاولة');
         }
-      } else if(lastLoadedVideoUrls[i]&&safeMediaUrl(lastLoadedVideoUrls[i])){
+      } else if(lastLoadedVideoUrls[i]&&safeMediaUrl(lastLoadedVideoUrls[i])&&(((lastLoadedStoragePaths.video||{})[i]||storagePathFromUrl(lastLoadedVideoUrls[i],'audio')||'').indexOf(currentUser.id+'/')===0)){
         videoUrls[i]=lastLoadedVideoUrls[i];
         videoPaths[i]=(lastLoadedStoragePaths.video||{})[i]||storagePathFromUrl(videoUrls[i],'audio');
-      } else if(safeMediaUrl(it.src)){
+      } else if(safeMediaUrl(it.src)&&(storagePathFromUrl(it.src,'audio')||'').indexOf(currentUser.id+'/')===0){
         videoUrls[i]=it.src;videoPaths[i]=storagePathFromUrl(it.src,'audio');
       } else {
         throw new Error('الفيديو رقم '+(i+1)+' غير متاح للرفع، أعد إضافته ثم احفظ');
@@ -3146,7 +3222,7 @@ async function saveProject(){
     }
     var wmImgUrl=null,wmPath=null;
     if(watermark&&watermark.type==='image'&&(watermark.enabled||watermark.img||watermark.imageUrl)){
-      if(watermark.imageUrl&&safeImageUrl(watermark.imageUrl)){
+      if(watermark.imageUrl&&safeImageUrl(watermark.imageUrl)&&(storagePathFromUrl(watermark.imageUrl,'audio')||'').indexOf(currentUser.id+'/')===0){
         wmImgUrl=watermark.imageUrl;wmPath=storagePathFromUrl(wmImgUrl,'audio');
       } else if(watermark.img){
         showLoading('جاري رفع الشعار...');
@@ -3170,7 +3246,10 @@ async function saveProject(){
     document.getElementById('loadingText').textContent='جاري حفظ المشروع...';
     var data=getProjectData();
     data.audioUrls=audioUrls;data.videoUrls=videoUrls;
-    data.storagePaths={audio:audioPaths,video:videoPaths,watermark:wmPath};
+    data.images.forEach(function(saved,i){
+      if(saved.type!=='video'&&imageUrls[i]){saved.src=imageUrls[i];saved.storagePath=imagePaths[i]||null;}
+    });
+    data.storagePaths={audio:audioPaths,video:videoPaths,image:imagePaths,watermark:wmPath};
     if(wmImgUrl&&data.watermark)data.watermark.imageUrl=wmImgUrl;
     var thumbnail=makeProjectThumbnail();
     var payload={name:name,data:data,thumbnail:thumbnail,category:category};
@@ -3199,6 +3278,9 @@ async function saveProject(){
         staleWarning='حُفظ المشروع، لكن تعذّر حذف ملفاته القديمة من التخزين: '+((cleanupErr&&cleanupErr.message)||'خطأ');
       }
     }
+    images.forEach(function(it,i){
+      if(it.type!=='video'&&imageUrls[i]){it.src=imageUrls[i];it.storageUrl=imageUrls[i];it.storagePath=imagePaths[i]||null;}
+    });
     lastLoadedAudioUrls=audioUrls;
     lastLoadedVideoUrls=videoUrls;
     lastLoadedStoragePaths=data.storagePaths;
@@ -3359,7 +3441,9 @@ async function buildLoadedItem(saved,i,data,opts){
       sourceId:saved.sourceId||hashSourceKey((data.videoUrls&&data.videoUrls[i])||saved.src||('video-'+i))
     };
   }
+  var savedImagePath=saved.storagePath||((data.storagePaths||{}).image||{})[i]||null;
   var safeSrc=safeImageUrl(saved.src);
+  if(savedImagePath)safeSrc=await resolveStorageUrl(safeSrc,savedImagePath);
   if(!safeSrc)throw new Error('رابط صورة غير آمن أو غير صالح');
   var img=new Image();
   async function tryLoadImage(){
@@ -3372,7 +3456,7 @@ async function buildLoadedItem(saved,i,data,opts){
   try{await tryLoadImage();}catch(e){await tryLoadImage();}
   var item={
     _id:saved._id||_genId('img'),
-    type:'image',img:img,media:img,originalImg:img,src:saved.src,
+    type:'image',img:img,media:img,originalImg:img,src:safeSrc,storagePath:savedImagePath,storageUrl:(saved.src&&saved.src.indexOf('data:')!==0?saved.src:null),
     animation:saved.animation||'none',duration:saved.duration||3,
     customDuration:saved.customDuration||null,
     rotation:saved.rotation||0,flipH:!!saved.flipH,flipV:!!saved.flipV,
@@ -3414,7 +3498,7 @@ async function loadProjectData(data,opts){
         var resolvedAudio=await resolveStorageUrl(urls[key],((data.storagePaths||{}).audio||{})[key]);
         audioBlobs[key]=await withTimeout(fetchBlobWithRetry(resolvedAudio,audioLabels[key]),40000,'انتهت مهلة جلب الصوت');
       }
-      catch(e){failures.push(audioLabels[key]+': تعذر جلبه من الرابط المحفوظ');}
+      catch(e){failures.push(audioLabels[key]+': تعذر جلبه بعد إعادة المحاولة ('+((e&&e.message)||'خطأ')+')');}
     }
   }
   var newWatermark=null;
@@ -3437,9 +3521,9 @@ async function loadProjectData(data,opts){
     }
   }
   if(generation!==projectLoadGeneration)return {stale:true,failures:failures};
-  if(failures.length&&opts.projectId){
-    var proceedPartial=await appConfirm('تعذر تحميل بعض أجزاء المشروع بعد إعادة المحاولة:\n'+failures.join('\n')+'\n\nفتح المشروع ناقصًا سيستبدل عملك الحالي. هل تريد المتابعة؟','تحميل ناقص','فتح ناقصًا',true);
-    if(!proceedPartial)throw new Error('أُلغي فتح المشروع؛ بقي عملك الحالي كما هو');
+  if(failures.length&&(opts.projectId||opts.requireComplete)){
+    var proceedPartial=await appConfirm('تعذر تحميل بعض أجزاء المشروع بعد إعادة المحاولة:\n'+failures.join('\n')+'\n\nالمتابعة ناقصًا ستستبدل عملك الحالي. هل تريد المتابعة؟','تحميل ناقص','المتابعة ناقصًا',true);
+    if(!proceedPartial)throw new Error('أُلغي التحميل؛ بقي عملك الحالي كما هو');
     if(generation!==projectLoadGeneration)return {stale:true,failures:failures};
   }
 
@@ -3697,7 +3781,7 @@ async function copyCurrentProject(){
   if(!(await appConfirm('نسخ هذا المشروع للتعديل عليه؟ سيصبح نسخة جديدة غير محفوظة في حسابك حتى تحفظها.','نسخ المشروع','نسخ')))return;
   if(!(await confirmDiscardDirty('نسخ مشروع آخر')))return;
   closeViewProject();showLoading('جاري النسخ...');
-  try{await loadProjectData(currentGalleryProject.data,{dirty:true});showToast('✅ تم نسخ المشروع');}
+  try{await loadProjectData(currentGalleryProject.data,{dirty:true,requireComplete:true});showToast('✅ تم نسخ المشروع');}
   catch(err){console.error(err);showToast('فشل النسخ');}
   finally{hideLoading();}
 }
@@ -3884,7 +3968,7 @@ async function addVideoToProject(blob,mimeType,measuredDuration){
 
 window.handleCameraFileUpload=async function(event){
   var file=event.target.files[0];event.target.value='';if(!file)return;
-  var problem=validateUploadFile(file,'video');
+  var problem=validateUploadFile(file,'video')||await validateUploadSignature(file,'video');
   if(problem){showToast(problem);return;}
   await addVideoToProject(file,file.type);
 };
@@ -4575,6 +4659,9 @@ function serializeLocalDraft(){
   data.storagePaths=JSON.parse(JSON.stringify(lastLoadedStoragePaths||{}));
   var videoBlobs={};
   data.images.forEach(function(saved,i){
+    if(saved.type!=='video'&&images[i]&&images[i].storagePath&&images[i].storageUrl){
+      saved.src=images[i].storageUrl;saved.storagePath=images[i].storagePath;
+    }
     if(saved.type==='video'){
       saved.src=null;
       if(images[i]&&images[i].blob)videoBlobs[i]=images[i].blob;
