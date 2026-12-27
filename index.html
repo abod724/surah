@@ -416,6 +416,9 @@ label {
 #slideshow-overlay {
   position: fixed;
   inset: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   background: #000;
   z-index: 99999;
   display: none;
@@ -423,21 +426,54 @@ label {
 }
 #slideshow-overlay.active { display: flex; }
 .progress-bar {
+  flex: 0 0 auto;
   height: 4px;
   background: rgba(255,255,255,0.2);
   position: relative;
 }
 .progress-fill { height: 100%; background: #fff; width: 0%; }
 .slide-canvas-wrap {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  /* احجز مساحة للأزرار والنقاط الثابتة حتى لا يغطيها الكانفس ولا تدفعها خارجه */
+  padding: 16px calc(16px + env(safe-area-inset-right, 0px)) calc(108px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
-#slideshow-canvas { max-width: 100%; max-height: 100%; border-radius: 12px; }
-.slide-controls { padding: 16px; display: flex; gap: 10px; justify-content: center; }
-.slide-dots { display: flex; gap: 6px; justify-content: center; padding: 8px; }
+#slideshow-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 12px;
+}
+/* أزرار الإغلاق/التالي ثابتة داخل الشاشة دائماً، فوق الكانفس وبعيداً عن حواف الجهاز */
+.slide-controls {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 100000;
+  padding: 0 calc(16px + env(safe-area-inset-right, 0px)) 0 calc(16px + env(safe-area-inset-left, 0px));
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+.slide-dots {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  z-index: 100000;
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  padding: 8px;
+  pointer-events: none;
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.3); }
 .dot.active { background: #fff; }
 .footer {
@@ -577,12 +613,20 @@ label {
   gap: 6px;
   transition: all 0.15s;
 }
+/* مساحة تمرير أسفل الصفحة حتى لا يغطي شريط التنقل العائم روابط التذييل */
+body { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+#nibras-bubble, #editor-btn, #montage-btn {
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
 @media (max-width: 480px) {
+  /* في العرض الضيق الأزرار العائمة على صفين (حتى ~100px) */
+  body { padding-bottom: calc(124px + env(safe-area-inset-bottom, 0px)); }
+  .footer { margin-bottom: 8px; }
   #nibras-bubble {
     height: 40px;
     padding: 0 14px 0 10px;
     font-size: 12px;
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     right: 14px;
     gap: 5px;
   }
@@ -590,7 +634,7 @@ label {
     height: 40px;
     padding: 0 14px 0 10px;
     font-size: 12px;
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     left: 14px;
     gap: 5px;
   }
@@ -598,10 +642,28 @@ label {
     height: 40px;
     padding: 0 14px 0 10px;
     font-size: 12px;
-    bottom: 60px;
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
     left: 14px;
     gap: 5px;
   }
+}
+/* التوقيع مثل @username يُعرض باتجاه LTR معزول عن اتجاه الصفحة RTL */
+#signature, #slidesSig {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+.convert-warning {
+  margin: 0 0 10px;
+  padding: 12px;
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  border-radius: 12px;
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.8;
+  text-align: center;
 }
 </style>
 </head>
@@ -794,7 +856,7 @@ label {
 
       <div class="field">
         <label>🏷️ التوقيع</label>
-        <input type="text" id="signature" value="@username">
+        <input type="text" id="signature" value="@username" dir="ltr">
       </div>
 
       <div class="field">
@@ -838,7 +900,7 @@ label {
       </div>
       <div class="field">
         <label>🏷️ التوقيع</label>
-        <input type="text" id="slidesSig" value="@username">
+        <input type="text" id="slidesSig" value="@username" dir="ltr">
       </div>
       <div class="field">
         <label class="checkbox-label">
@@ -880,7 +942,8 @@ label {
         <button class="btn btn-red" onclick="clearAllSlides()">🗑️ حذف الكل</button>
       </div>
       <div class="convert-box">
-        <a href="https://cloudconvert.com/webm-to-mp4" target="_blank">🔄 تحويل إلى MP4</a>
+        <p class="convert-warning">⚠️ تنبيه: تحويل MP4 يتم في موقع CloudConvert الخارجي (طرف ثالث)، وستحتاج إلى رفع ملف الفيديو هناك لإتمام التحويل. لا ترفع ملفات حساسة، وراجع سياسة خصوصية الموقع قبل المتابعة.</p>
+        <a href="https://cloudconvert.com/webm-to-mp4" target="_blank" rel="noopener noreferrer" onclick="return confirmExternalLink('أنت على وشك مغادرة ريشة إلى موقع CloudConvert الخارجي (طرف ثالث).\n\nلتحويل الفيديو إلى MP4 ستحتاج إلى رفع ملفك هناك. لا ترفع ملفات حساسة.\n\nهل تريد المتابعة؟')">🔄 تحويل إلى MP4 (موقع خارجي)</a>
       </div>
       <div id="slideStatus" style="margin-top:12px;padding:10px;background:#f1f5f9;border-radius:10px;text-align:center;font-weight:700;color:#475569;display:none;"></div>
     </div>
@@ -903,12 +966,12 @@ label {
   </div>
   <div class="slide-dots" id="slideDots"></div>
   <div class="slide-controls">
-    <button class="btn btn-red" onclick="stopSlideshow()">✕</button>
-    <button class="btn btn-primary" onclick="nextSlide()">التالي ➡️</button>
+    <button type="button" class="btn btn-red" onclick="stopSlideshow()" aria-label="إغلاق المعاينة">✕ إغلاق</button>
+    <button type="button" class="btn btn-primary" onclick="nextSlide()">التالي ➡️</button>
   </div>
 </div>
 
-<button id="nibras-bubble" onclick="window.open('https://nibras-al.onrender.com/','_blank')">✨ اسأل</button>
+<button id="nibras-bubble" onclick="openAskExternal()">✨ اسأل</button>
 <button id="editor-btn" onclick="window.open('editor.html','_blank')">✨ المحرر</button>
 <button id="montage-btn" onclick="window.open('montage.html','_blank')">🎬 المونتاج</button>
 
@@ -921,6 +984,16 @@ function trackEvent(eventName) {
   if (typeof goatcounter !== 'undefined' && goatcounter.count) {
     goatcounter.count({ path: eventName, title: eventName, event: true });
   }
+}
+
+// تنبيه واضح قبل مغادرة ريشة إلى أي رابط خارجي
+function confirmExternalLink(message) {
+  return confirm(message);
+}
+
+function openAskExternal() {
+  const ok = confirmExternalLink('أنت على وشك مغادرة ريشة إلى موقع «اسأل» التابع لنبراس GP (رابط خارجي).\n\nهل تريد المتابعة؟');
+  if (ok) window.open('https://nibras-al.onrender.com/', '_blank', 'noopener,noreferrer');
 }
 
 // ═══════════════════════════════════════
@@ -1400,13 +1473,18 @@ function drawOnCanvas(c, w, h, text, bg, fg, font, sig, showCopy, template, img,
     const sigSize = w / 28;
     c.font = `600 ${sigSize}px "${font}", sans-serif`;
     c.globalAlpha = anim.opacity * 0.85;
-    c.fillText(sig, w / 2, h - sigSize * 2.5);
+    // التوقيع مثل @username باتجاه LTR معزول (LRI/PDI) حتى لا ينعكس ترتيبه داخل نص RTL
+    c.direction = 'ltr';
+    c.textAlign = 'center';
+    c.fillText('\u2066' + sig.trim() + '\u2069', w / 2, h - sigSize * 2.5);
   }
 
   if (showCopy) {
     const copySize = w / 55;
     c.font = `600 ${copySize}px "Cairo", sans-serif`;
     c.globalAlpha = anim.opacity * 0.55;
+    c.direction = 'rtl';
+    c.textAlign = 'center';
     c.fillText('© نبراس GP', w / 2, h - copySize * 1.5);
   }
   c.restore();
@@ -1714,6 +1792,13 @@ function stopSlideshow() {
   document.getElementById('slideshow-overlay').classList.remove('active');
   if (audioElement) { audioElement.pause(); audioElement.currentTime = 0; }
 }
+
+// زر Escape يغلق معاينة الفيديو
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const overlay = document.getElementById('slideshow-overlay');
+  if (overlay && overlay.classList.contains('active')) stopSlideshow();
+});
 
 async function exportSlidesVideo() {
   if (slides.length === 0) return;

@@ -61,11 +61,26 @@ function trackEvent(n){
   }
 }
 
+var toastTimer=null;
+function hideToast(){
+  var t=document.getElementById('toast');
+  if(toastTimer){clearTimeout(toastTimer);toastTimer=null;}
+  if(!t)return;
+  t.classList.remove('active');
+  t.style.opacity='0';
+  t.style.pointerEvents='none';
+  t.textContent='';
+}
 function showToast(m){
   var t=document.getElementById('toast');
+  if(!t)return;
+  if(toastTimer)clearTimeout(toastTimer);
   t.textContent=m;
   t.classList.add('active');
-  setTimeout(function(){t.classList.remove('active');},3000);
+  t.style.opacity='1';
+  t.style.pointerEvents='auto';
+  t.onclick=hideToast;
+  toastTimer=setTimeout(hideToast,2500);
 }
 
 function escapeHtml(s){
