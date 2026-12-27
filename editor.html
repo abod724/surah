@@ -350,6 +350,9 @@ label {
 }
 .table-picker-popup {
   position: fixed;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100vh - 20px);
+  overflow: auto;
   background: #fff;
   border-radius: 12px;
   padding: 12px;
@@ -956,7 +959,11 @@ window.addEventListener('load', function() {
     if (isRestoring) { pendingCommit = true; return; }
     var json = snapshotFromCanvas();
     if (json === currentSnapshot) { displayedSnapshot = json; return; }
-    pastSnapshots.push(currentSnapshot);
+    // لا تكرّر اللقطة نفسها إن كانت أصلًا أعلى السجل (أساس
+    // المسودة المستعادة)، وإلا احتاج التراجع خطوة زائدة بلا أثر.
+    if (pastSnapshots[pastSnapshots.length - 1] !== currentSnapshot) {
+      pastSnapshots.push(currentSnapshot);
+    }
     futureSnapshots = [];
     currentSnapshot = json;
     displayedSnapshot = json;
@@ -1321,7 +1328,9 @@ window.addEventListener('load', function() {
       var json = JSON.parse(JSON.stringify(draft.json));
       extractAssets(json, 0);
       currentSnapshot = JSON.stringify(json);
-      pastSnapshots = [];
+      // لقطة المسودة المستعادة هي أساس التراجع: أول تعديل بعدها
+      // يمكن التراجع عنه عودةً إليها، ولا يبدأ السجل فارغًا.
+      pastSnapshots = [currentSnapshot];
       futureSnapshots = [];
       if (draft.exported) savedSnapshot = currentSnapshot;
       updateHistoryButtons();
@@ -1687,19 +1696,24 @@ window.addEventListener('load', function() {
     var btn = document.getElementById('tablePickerBtn');
     var rect = btn.getBoundingClientRect();
     popup.classList.add('active');
-    var popupWidth = 280;
+    // قياس فعلي بعد الإظهار (يختلف باختلاف الشاشة/الشبكة)،
+    // لا أبعاد مفترضة قد تخرج بالشبكة عن الشاشة.
+    popup.style.width = '';
+    popup.style.left = '10px';
+    popup.style.top = '10px';
+    var popupWidth = popup.offsetWidth;
+    var popupHeight = popup.offsetHeight;
     var left = rect.left + (rect.width / 2) - (popupWidth / 2);
     var top = rect.bottom + 10;
-    if (left < 10) left = 10;
-    if (left + popupWidth > window.innerWidth - 10) {
-      left = window.innerWidth - popupWidth - 10;
+    if (top + popupHeight > window.innerHeight - 10) {
+      top = rect.top - popupHeight - 10;
     }
-    if (top + 320 > window.innerHeight) {
-      top = rect.top - 330;
-    }
+    // حصر الموضع داخل الشاشة بهامش 10px من كل جهة، حتى لو
+    // كانت الشاشة أضيق/أقصر من الشبكة نفسها.
+    left = Math.max(10, Math.min(left, window.innerWidth - popupWidth - 10));
+    top = Math.max(10, Math.min(top, window.innerHeight - popupHeight - 10));
     popup.style.left = left + 'px';
     popup.style.top = top + 'px';
-    popup.style.width = popupWidth + 'px';
   };
 
   function closeTablePicker() {
@@ -1714,11 +1728,17 @@ window.addEventListener('load', function() {
   });
 
   window.insertTable = function(rows, cols) {
+    rows = Math.max(1, parseInt(rows, 10) || 1);
+    cols = Math.max(1, parseInt(cols, 10) || 1);
     var borderColor = document.getElementById('tableBorderColor').value;
     var bgColor = document.getElementById('tableBgColor').value;
     var borderWidth = parseInt(document.getElementById('borderWidthSlider').value);
-    var cellWidth = 180;
-    var cellHeight = 90;
+    // الجدول كله داخل لوحة 1080 بهامش إجمالي 80: الخلية
+    // 180×90 كحد أقصى، وتصغر تناسبيًا كلما زادت الأعمدة/الصفوف.
+    var cellWidth = Math.min(180, (1080 - 80) / cols);
+    var cellHeight = Math.min(90, (1080 - 80) / rows);
+    var cellFontSize = Math.max(12, Math.round(
+      32 * Math.min(cellWidth / 180, cellHeight / 90)));
     var totalWidth = cols * cellWidth;
     var totalHeight = rows * cellHeight;
     var startX = 540 - totalWidth / 2;
@@ -1744,7 +1764,7 @@ window.addEventListener('load', function() {
           left: x + cellWidth / 2,
           top: y + cellHeight / 2,
           fontFamily: 'Cairo',
-          fontSize: 32,
+          fontSize: cellFontSize,
           fill: '#000000',
           direction: 'rtl',
           textAlign: 'center',
