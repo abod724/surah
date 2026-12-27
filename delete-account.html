@@ -44,6 +44,16 @@
   .checkbox-row label { font-size: 14px; font-weight: 700; color: #7f1d1d; cursor: pointer; line-height: 1.6; }
   .auth-buttons { display: flex; flex-direction: column; gap: 10px; margin: 20px 0; }
   .auth-buttons .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 14px; }
+  .divider { display: flex; align-items: center; gap: 12px; color: #64748b; font-size: 13px; font-weight: 700; margin: 20px 0 4px; }
+  .divider::before, .divider::after { content: ''; flex: 1; border-top: 2px solid #e5e7eb; }
+  .email-form { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 6px; }
+  .email-form label { font-size: 14px; font-weight: 800; color: #374151; }
+  .email-form input { width: 100%; padding: 13px 14px; border: 2px solid #e2e8f0; border-radius: 12px; font-family: 'Cairo', sans-serif; font-size: 15px; color: #0f172a; background: #fff; }
+  .email-form input:focus { outline: none; border-color: #667eea; }
+  .email-form input:disabled { background: #f1f5f9; color: #94a3b8; }
+  .email-form .btn { width: 100%; }
+  .email-form .btn:disabled { background: #9ca3af; cursor: not-allowed; transform: none; }
+  .form-error { background: #fef2f2; border: 2px solid #fecaca; color: #991b1b; border-radius: 12px; padding: 12px 14px; font-size: 14px; font-weight: 700; line-height: 1.8; }
   .spinner { width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block; vertical-align: middle; margin-left: 8px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .hidden { display: none !important; }
@@ -79,7 +89,16 @@
         الدخول عبر GitHub
       </button>
     </div>
-    <p style="font-size:13px;color:#64748b;text-align:center;">سجّل دخولك بنفس الحساب الذي استخدمته في تطبيق ريشة.</p>
+    <div class="divider">أو بالبريد الإلكتروني</div>
+    <form class="email-form" id="emailLoginForm" onsubmit="return loginWithEmail(event)" novalidate>
+      <label for="loginEmail">البريد الإلكتروني</label>
+      <input type="email" id="loginEmail" name="email" autocomplete="email" inputmode="email" dir="ltr" placeholder="name@example.com" required>
+      <label for="loginPassword">كلمة المرور</label>
+      <input type="password" id="loginPassword" name="password" autocomplete="current-password" dir="ltr" required>
+      <div class="form-error hidden" id="emailLoginError" role="alert"></div>
+      <button type="submit" class="btn btn-primary" id="emailLoginBtn">الدخول بالبريد الإلكتروني</button>
+    </form>
+    <p style="font-size:13px;color:#64748b;text-align:center;">سجّل دخولك بنفس الحساب الذي استخدمته في تطبيق ريشة. كلمة المرور تُرسل فقط إلى خدمة تسجيل الدخول (Supabase Auth) عبر HTTPS للتحقق منها، ولا تُحفظ في هذه الصفحة ولا تُخزّن على جهازك.</p>
   </div>
 
   <!-- شاشة تأكيد الحذف -->
@@ -200,6 +219,87 @@ async function loginWithGitHub() {
     options: { redirectTo: window.location.href }
   });
   if (error) alert('خطأ: ' + error.message);
+}
+
+// تسجيل دخول مستخدمي البريد/كلمة المرور في الصفحة نفسها، ثم
+// الانتقال لمسار تأكيد الحذف القائم. كلمة المرور لا تُحفظ ولا
+// تُسجَّل، ويُمسح حقلها فور انتهاء محاولة الدخول.
+function emailLoginErrorMessage(error) {
+  const msg = ((error && error.message) || '').toLowerCase();
+  if (msg.includes('invalid login credentials') || msg.includes('invalid credentials')) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تحقق منهما وحاول مرة أخرى.';
+  }
+  if (msg.includes('email not confirmed') || msg.includes('not confirmed')) {
+    return 'لم يتم تأكيد بريدك الإلكتروني بعد. أكّد حسابك من رسالة التأكيد أولًا، ثم حاول مرة أخرى.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many')) {
+    return 'محاولات دخول كثيرة. انتظر قليلًا ثم حاول مرة أخرى.';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network')) {
+    return 'تعذّر الاتصال بخدمة تسجيل الدخول. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.';
+  }
+  return 'تعذّر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى، أو تواصل معنا عبر nibrasalsd@gmail.com.';
+}
+async function loginWithEmail(event) {
+  if (event) event.preventDefault();
+  const emailInput = document.getElementById('loginEmail');
+  const passwordInput = document.getElementById('loginPassword');
+  const btn = document.getElementById('emailLoginBtn');
+  const errorBox = document.getElementById('emailLoginError');
+  const showFormError = (msg) => {
+    errorBox.textContent = msg;
+    errorBox.classList.remove('hidden');
+  };
+  errorBox.textContent = '';
+  errorBox.classList.add('hidden');
+
+  const email = emailInput.value.trim();
+  let password = passwordInput.value;
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    passwordInput.value = '';
+    password = '';
+    showFormError('أدخل بريدًا إلكترونيًا صحيحًا.');
+    emailInput.focus();
+    return false;
+  }
+  if (!password) {
+    showFormError('أدخل كلمة المرور.');
+    passwordInput.focus();
+    return false;
+  }
+
+  btn.disabled = true;
+  emailInput.disabled = true;
+  passwordInput.disabled = true;
+  btn.innerHTML = 'جاري تسجيل الدخول... <span class="spinner"></span>';
+  try {
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) {
+      showFormError(emailLoginErrorMessage(error));
+      return false;
+    }
+    if (!data || !data.session || !data.user) {
+      showFormError('لم تكتمل جلسة تسجيل الدخول. أكّد بريدك الإلكتروني إن طُلب منك، ثم حاول مرة أخرى.');
+      return false;
+    }
+    currentUser = data.user;
+    document.getElementById('userEmail').textContent = currentUser.email || email;
+    showScreen('deleteCard');
+    showResumeNotice(loadDeleteState(currentUser.id));
+    return false;
+  } catch (e) {
+    console.error('Email login error:', e && e.message ? e.message : 'unknown');
+    showFormError(emailLoginErrorMessage(e));
+    return false;
+  } finally {
+    // امسح كلمة المرور من الحقل والذاكرة المحلية مهما كانت النتيجة.
+    password = '';
+    passwordInput.value = '';
+    btn.disabled = false;
+    emailInput.disabled = false;
+    passwordInput.disabled = false;
+    btn.textContent = 'الدخول بالبريد الإلكتروني';
+  }
 }
 
 // فحص حالة الدخول
