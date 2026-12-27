@@ -426,6 +426,43 @@ label {
   color: var(--text-light);
   font-size: 12px;
 }
+.draft-delete-btn {
+  display: block;
+  margin: 10px auto 0;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-light);
+  font-family: 'Cairo', sans-serif;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+.draft-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.62);
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.draft-overlay.active { display: flex; }
+.draft-dialog {
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 22px;
+  max-width: 440px;
+  width: 100%;
+  box-shadow: 0 18px 50px rgba(0,0,0,0.3);
+}
+.draft-dialog h2 { font-size: 17px; font-weight: 900; margin-bottom: 10px; }
+.draft-dialog p { font-size: 14px; line-height: 1.8; color: #334155; margin-bottom: 10px; }
+.draft-dialog .btn { width: 100%; margin-top: 8px; }
+body.editor-restoring .container,
+body.editor-restoring .header-actions { pointer-events: none; opacity: 0.75; }
 .footer a { color: #0f172a; text-decoration: none; font-weight: 700; }
 .divider { height: 1px; background: var(--border); margin: 16px 0; }
 @media (min-width: 900px) {
@@ -622,6 +659,18 @@ label {
 
   <div class="footer">
     <a href="index.html">العودة إلى ريشة</a>
+    <button type="button" class="draft-delete-btn" onclick="deleteLocalDraft()">حذف المسودة المحلية وإيقاف حفظها في هذه الجلسة</button>
+  </div>
+</div>
+
+<div class="draft-overlay" id="draftOverlay" role="dialog" aria-modal="true" aria-labelledby="draftDialogTitle">
+  <div class="draft-dialog">
+    <h2 id="draftDialogTitle">توجد مسودة محفوظة على هذا الجهاز</h2>
+    <p id="draftDialogText"></p>
+    <p id="draftDialogWarn" style="font-weight:700;color:#b45309;"></p>
+    <button type="button" class="btn btn-primary" id="draftRestoreBtn" onclick="restorePendingDraft()">استعادة المسودة</button>
+    <button type="button" class="btn btn-light" id="draftStartBtn" onclick="startWithoutPendingDraft()">البدء من جديد دون استعادتها</button>
+    <button type="button" class="btn btn-red" id="draftDeleteBtn" onclick="deletePendingDraft()">حذف المسودة نهائيًا من هذا الجهاز</button>
   </div>
 </div>
 
@@ -685,23 +734,161 @@ window.addEventListener('load', function() {
 
   /* ═══════════════════════════════════════
      التراجع/الإعادة + مسودة محلية + تحذير مغادرة
-     لقطات JSON من Fabric؛ كل تعديل يجدول لقطة (مدمجة عند
-     المنزلقات والكتابة) وتُحفظ مسودة في localStorage.
+     - المسودة مرتبطة بمالك (حساب المونتاج المسجل على نفس
+       المتصفح إن وُجد، وإلا «مجهول») وتنتهي بعد 72 ساعة من
+       آخر حفظ، ولا تُستعاد تلقائيًا أبدًا: تُعرض نافذة صريحة
+       للاستعادة أو الحذف، ومسودة حساب آخر لا تُعرض ولا تُستعاد.
+     - لقطات التراجع: الصور الكبيرة (Data URL) تُستخرج مرة
+       واحدة في مخزن أصول مشترك وتُستبدل بمرجع قصير داخل كل
+       لقطة، فلا تتكرر الصورة نفسها في 30 لقطة. ويوجد حد
+       إجمالي لحجم السجل + الأصول تُحذف عنده أقدم الخطوات.
+     - الاستعادة متسلسلة برقم جيل: طلب أحدث يلغي أثر الأقدم،
+       والمسودة التالفة تُحذف دون تعطيل التراجع أو الحفظ.
      ═══════════════════════════════════════ */
   var DRAFT_KEY = 'resha-editor-draft-v1';
+  var DRAFT_TTL_MS = 72 * 60 * 60 * 1000; // 72 ساعة من آخر حفظ
+  var DRAFT_MAX_CHARS = 12 * 1024 * 1024;
   var HISTORY_LIMIT = 30;
+  var HISTORY_MAX_CHARS = 10 * 1024 * 1024; // لقطات + أصول صور مشتركة
+  var ASSET_PREFIX = 'resha-asset:';
   var pastSnapshots = [];
   var futureSnapshots = [];
-  var currentSnapshot = JSON.stringify(canvas.toJSON());
+  var assetById = {};   // id -> data URL (مرة واحدة مهما تكررت في اللقطات)
+  var assetIdBySrc = {}; // data URL -> id
+  var assetSeq = 0;
+  var currentSnapshot = snapshotFromCanvas();
+  var displayedSnapshot = currentSnapshot; // آخر حالة عُرضت فعليًا بنجاح
   var savedSnapshot = currentSnapshot; // آخر حالة مصدّرة (أو البداية)
   var isDirty = false;
   var isRestoring = false;
   var commitTimer = null;
   var draftTimer = null;
+  var pendingCommit = false;
+  var pendingDraft = null; // مسودة بانتظار قرار صريح من المستخدم
+  var draftSuppressed = false; // لا حفظ مسودة في هذه الجلسة (قرار المستخدم/حساب آخر)
+  var sessionOwner = currentDraftOwner();
+  var restoreSeq = 0;
+  var restoreInFlight = null; // {seq, json, meta, timer}
+  var queuedRestore = null;   // أحدث طلب فقط أثناء انشغال استعادة
+  var afterRestoreQueue = [];
 
   function setDraftStatus(text) {
     var el = document.getElementById('draftStatus');
     if (el) el.textContent = text;
+  }
+
+  // مالك المسودة: معرّف حساب المونتاج من جلسة Supabase المحلية
+  // على نفس الأصل إن وُجدت (قراءة المعرّف فقط، لا الرمز)، وإلا مجهول.
+  function currentDraftOwner() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (!key || !/^sb-.*-auth-token$/.test(key)) continue;
+        var parsed = JSON.parse(localStorage.getItem(key) || 'null');
+        var user = parsed && (parsed.user || (parsed.currentSession && parsed.currentSession.user));
+        if (user && typeof user.id === 'string' && user.id) return 'user:' + user.id;
+      }
+    } catch (e) { /* تخزين غير متاح: مالك مجهول */ }
+    return 'anonymous';
+  }
+
+  function registerAsset(src) {
+    var id = assetIdBySrc[src];
+    if (!id) {
+      id = 'a' + (++assetSeq);
+      assetIdBySrc[src] = id;
+      assetById[id] = src;
+    }
+    return ASSET_PREFIX + id;
+  }
+
+  // استبدال صور Data URL الكبيرة بمراجع أصول داخل نسخة JSON.
+  function extractAssets(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 8) return;
+    if (Array.isArray(node)) {
+      node.forEach(function(item) { extractAssets(item, depth + 1); });
+      return;
+    }
+    Object.keys(node).forEach(function(k) {
+      var v = node[k];
+      if ((k === 'src' || k === 'backgroundImage' || k === 'overlayImage') &&
+          typeof v === 'string' && v.indexOf('data:') === 0 && v.length > 1024) {
+        node[k] = registerAsset(v);
+      } else if (v && typeof v === 'object') {
+        extractAssets(v, depth + 1);
+      }
+    });
+  }
+
+  // عكس الاستخراج قبل التسليم إلى Fabric أو الحفظ في localStorage.
+  // يرمي خطأ إن كان مرجع أصل مفقودًا (لقطة تالفة).
+  function materializeAssets(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 8) return;
+    if (Array.isArray(node)) {
+      node.forEach(function(item) { materializeAssets(item, depth + 1); });
+      return;
+    }
+    Object.keys(node).forEach(function(k) {
+      var v = node[k];
+      if (typeof v === 'string' && v.indexOf(ASSET_PREFIX) === 0) {
+        var src = assetById[v.slice(ASSET_PREFIX.length)];
+        if (!src) throw new Error('أصل صورة مفقود في اللقطة');
+        node[k] = src;
+      } else if (v && typeof v === 'object') {
+        materializeAssets(v, depth + 1);
+      }
+    });
+  }
+
+  function snapshotFromCanvas() {
+    var json = canvas.toJSON();
+    extractAssets(json, 0);
+    return JSON.stringify(json);
+  }
+
+  function collectAssetIds(snapshot, into) {
+    var re = /resha-asset:(a[0-9]+)/g;
+    var m;
+    while ((m = re.exec(snapshot)) !== null) into[m[1]] = true;
+  }
+
+  function historyTotalChars() {
+    var total = currentSnapshot.length;
+    pastSnapshots.forEach(function(s) { total += s.length; });
+    futureSnapshots.forEach(function(s) { total += s.length; });
+    Object.keys(assetById).forEach(function(id) { total += assetById[id].length; });
+    return total;
+  }
+
+  function pruneAssets() {
+    var used = {};
+    collectAssetIds(currentSnapshot, used);
+    collectAssetIds(displayedSnapshot, used);
+    pastSnapshots.forEach(function(s) { collectAssetIds(s, used); });
+    futureSnapshots.forEach(function(s) { collectAssetIds(s, used); });
+    if (queuedRestore) collectAssetIds(queuedRestore.json, used);
+    if (restoreInFlight) collectAssetIds(restoreInFlight.json, used);
+    Object.keys(assetById).forEach(function(id) {
+      if (!used[id]) {
+        delete assetIdBySrc[assetById[id]];
+        delete assetById[id];
+      }
+    });
+  }
+
+  // حدّ ذاكرة السجل: خطوات قصوى + حجم إجمالي. تُحذف أقدم خطوات
+  // التراجع أولًا ثم أبعد خطوات الإعادة، مع أصولها غير المستخدمة.
+  function enforceHistoryBudget() {
+    while (pastSnapshots.length > HISTORY_LIMIT) pastSnapshots.shift();
+    while (futureSnapshots.length > HISTORY_LIMIT) futureSnapshots.shift();
+    pruneAssets();
+    while (historyTotalChars() > HISTORY_MAX_CHARS &&
+           (pastSnapshots.length > 0 || futureSnapshots.length > 0)) {
+      if (pastSnapshots.length > 0) pastSnapshots.shift();
+      else futureSnapshots.shift();
+      pruneAssets();
+    }
+    updateHistoryButtons();
   }
 
   function updateHistoryButtons() {
@@ -716,21 +903,41 @@ window.addEventListener('load', function() {
     isDirty = currentSnapshot !== savedSnapshot && canvas.getObjects().length > 0;
   }
 
+  function eraseStoredDraft() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  }
+
   function saveDraft() {
     clearTimeout(draftTimer);
     draftTimer = null;
+    // أثناء الاستعادة أو بانتظار قرار المسودة لا نكتب فوقها ولا نمسحها.
+    if (pendingDraft) return;
+    if (isRestoring) { scheduleDraftSave(); return; }
+    if (draftSuppressed) return;
+    // تبدّل الحساب على نفس المتصفح أثناء الجلسة: أوقف الحفظ حتى
+    // لا يُحفظ عمل مالك تحت مالك آخر، واطلب إعادة التحميل.
+    if (currentDraftOwner() !== sessionOwner) {
+      draftSuppressed = true;
+      setDraftStatus('تبدّل الحساب على هذا الجهاز — أوقفنا حفظ المسودة، أعد تحميل الصفحة');
+      return;
+    }
     try {
       if (canvas.getObjects().length === 0) {
-        localStorage.removeItem(DRAFT_KEY);
+        eraseStoredDraft();
         return;
       }
+      var json = JSON.parse(currentSnapshot);
+      materializeAssets(json, 0);
+      var now = Date.now();
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        v: 1,
-        savedAt: Date.now(),
+        v: 2,
+        owner: sessionOwner,
+        savedAt: now,
+        expiresAt: now + DRAFT_TTL_MS,
         exported: !isDirty,
-        json: JSON.parse(currentSnapshot)
+        json: json
       }));
-      setDraftStatus('مسودة محفوظة تلقائيًا');
+      setDraftStatus('مسودة محفوظة تلقائيًا على هذا الجهاز (تنتهي بعد 72 ساعة)');
     } catch (e) {
       // امتلاء المساحة (صور كبيرة): العمل يبقى في الذاكرة،
       // وتحذير المغادرة يظل فعّالًا لأن isDirty لم يتغير.
@@ -746,42 +953,235 @@ window.addEventListener('load', function() {
 
   function commitHistory() {
     commitTimer = null;
-    if (isRestoring) return;
-    var json = JSON.stringify(canvas.toJSON());
-    if (json === currentSnapshot) return;
+    if (isRestoring) { pendingCommit = true; return; }
+    var json = snapshotFromCanvas();
+    if (json === currentSnapshot) { displayedSnapshot = json; return; }
     pastSnapshots.push(currentSnapshot);
-    if (pastSnapshots.length > HISTORY_LIMIT) pastSnapshots.shift();
     futureSnapshots = [];
     currentSnapshot = json;
+    displayedSnapshot = json;
     updateDirty();
-    updateHistoryButtons();
+    enforceHistoryBudget();
     scheduleDraftSave();
   }
 
   // دمج التعديلات المتتابعة السريعة (منزلقات، كتابة) في خطوة واحدة.
   function scheduleCommit() {
-    if (isRestoring) return;
+    if (isRestoring) { pendingCommit = true; return; }
     clearTimeout(commitTimer);
     commitTimer = setTimeout(commitHistory, 350);
+  }
+
+  // أحداث الكانفس أثناء تحميل لقطة داخلية ليست تعديل مستخدم.
+  function scheduleCommitFromCanvas() {
+    if (isRestoring) return;
+    scheduleCommit();
   }
 
   function flushHistory() {
     if (commitTimer) {
       clearTimeout(commitTimer);
+      commitTimer = null;
       commitHistory();
     }
   }
 
-  function applySnapshot(json) {
-    isRestoring = true;
-    canvas.loadFromJSON(json, function() {
-      isRestoring = false;
-      canvas.discardActiveObject();
-      resizeCanvas();
-      updateDirty();
-      updateHistoryButtons();
-      scheduleDraftSave();
+  // تنفيذ إجراء مؤجل (إضافة نص/صورة اكتمل تحميلها) بعد انتهاء
+  // الاستعادة حتى لا يطمسه تحميل اللقطة أو يطمسها.
+  function whenRestored(fn) {
+    if (!isRestoring) { fn(); return; }
+    afterRestoreQueue.push(fn);
+  }
+
+  var ALLOWED_OBJECT_TYPES = {
+    'rect': true, 'circle': true, 'triangle': true, 'line': true,
+    'i-text': true, 'text': true, 'textbox': true, 'image': true,
+    'group': true, 'path': true, 'polygon': true, 'polyline': true,
+    'ellipse': true
+  };
+
+  // فحص بنيوي للقطة قادمة من التخزين قبل لمس الكانفس: أنواع
+  // معروفة، صور Data URL فقط (لا روابط خارجية)، وحدود حجم.
+  function validateSnapshotJson(json) {
+    if (!json || typeof json !== 'object' || Array.isArray(json)) return false;
+    if (!Array.isArray(json.objects) || json.objects.length === 0 || json.objects.length > 1000) return false;
+    var ok = true;
+    var check = function(obj, depth) {
+      if (!ok) return;
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || depth > 6) { ok = false; return; }
+      if (typeof obj.type !== 'string' || !ALLOWED_OBJECT_TYPES[obj.type]) { ok = false; return; }
+      if (obj.type === 'image') {
+        if (typeof obj.src !== 'string' ||
+            !/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(obj.src) ||
+            obj.src.length > DRAFT_MAX_CHARS) { ok = false; return; }
+      }
+      if ((obj.type === 'i-text' || obj.type === 'text' || obj.type === 'textbox') &&
+          obj.text !== undefined && (typeof obj.text !== 'string' || obj.text.length > 20000)) { ok = false; return; }
+      if (obj.type === 'path' && obj.path !== undefined &&
+          (!Array.isArray(obj.path) || obj.path.length > 20000)) { ok = false; return; }
+      if (Array.isArray(obj.objects)) {
+        if (obj.objects.length > 1000) { ok = false; return; }
+        obj.objects.forEach(function(child) { check(child, depth + 1); });
+      }
+    };
+    json.objects.forEach(function(obj) { check(obj, 0); });
+    if (!ok) return false;
+    var scanExternal = function(node, depth) {
+      if (!ok || !node || typeof node !== 'object' || depth > 8) return;
+      if (Array.isArray(node)) { node.forEach(function(x) { scanExternal(x, depth + 1); }); return; }
+      Object.keys(node).forEach(function(k) {
+        var v = node[k];
+        if ((k === 'src' || k === 'source' || k === 'backgroundImage' || k === 'overlayImage') &&
+            typeof v === 'string' && v && v.indexOf('data:image/') !== 0 &&
+            v.indexOf(ASSET_PREFIX) !== 0) { ok = false; return; }
+        if (v && typeof v === 'object') scanExternal(v, depth + 1);
+      });
+    };
+    scanExternal(json, 0);
+    return ok;
+  }
+
+  function collectImageSrcs(node, out, depth) {
+    if (!node || typeof node !== 'object' || depth > 8) return;
+    if (Array.isArray(node)) {
+      node.forEach(function(item) { collectImageSrcs(item, out, depth + 1); });
+      return;
+    }
+    if (node.type === 'image' && typeof node.src === 'string') out.push(node.src);
+    Object.keys(node).forEach(function(k) {
+      if (node[k] && typeof node[k] === 'object') collectImageSrcs(node[k], out, depth + 1);
     });
+  }
+
+  // تحميل صور المسودة مسبقًا قبل لمس الكانفس: صورة تالفة تُكتشف
+  // هنا فتُحذف المسودة ويبقى المحرر سليمًا بدل تعليق الاستعادة.
+  function preloadSnapshotImages(json, done) {
+    var srcs = [];
+    collectImageSrcs(json, srcs, 0);
+    if (srcs.length === 0) { done(true); return; }
+    var remaining = srcs.length;
+    var finished = false;
+    var timer = setTimeout(function() { finish(false); }, 15000);
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      done(ok);
+    }
+    srcs.forEach(function(src) {
+      var img = new Image();
+      img.onload = function() { if (--remaining === 0) finish(true); };
+      img.onerror = function() { finish(false); };
+      img.src = src;
+    });
+  }
+
+  function setRestoringUi(on) {
+    document.body.classList.toggle('editor-restoring', on);
+  }
+
+  function finishRestoreCycle() {
+    isRestoring = false;
+    setRestoringUi(false);
+    updateDirty();
+    updateHistoryButtons();
+    var queued = afterRestoreQueue;
+    afterRestoreQueue = [];
+    queued.forEach(function(fn) { try { fn(); } catch (e) { console.warn(e); } });
+    if (pendingCommit) {
+      pendingCommit = false;
+      scheduleCommit();
+    }
+    scheduleDraftSave();
+  }
+
+  // فشل استعادة: أعد عرض آخر حالة سليمة معروفة وأعد تفعيل كل
+  // شيء، فلا يبقى التراجع/الحفظ معطّلًا بصمت.
+  function recoverFromFailedRestore(meta) {
+    restoreInFlight = null;
+    queuedRestore = null;
+    if (meta && meta.isDraft) {
+      eraseStoredDraft();
+      pendingDraft = null;
+      hideDraftDialog();
+      canvas.clear();
+      canvas.backgroundColor = '#ffffff';
+      pastSnapshots = [];
+      futureSnapshots = [];
+      currentSnapshot = snapshotFromCanvas();
+      displayedSnapshot = currentSnapshot;
+      savedSnapshot = currentSnapshot;
+      canvas.renderAll();
+      setDraftStatus('كانت المسودة تالفة فحُذفت — يمكنك البدء من جديد');
+      finishRestoreCycle();
+      return;
+    }
+    if (meta && meta.isRecovery) {
+      // حتى الاسترداد فشل: لا حلقة لا نهائية، فعّل المحرر كما هو.
+      setDraftStatus('تعذّرت الاستعادة — أعد تحميل الصفحة إن بدا العمل غير سليم');
+      finishRestoreCycle();
+      return;
+    }
+    // لقطة تراجع/إعادة فاشلة: ارجع منطقيًا وبصريًا لآخر حالة سليمة.
+    currentSnapshot = displayedSnapshot;
+    setDraftStatus('تعذّرت استعادة خطوة — بقي عملك كما هو');
+    applySnapshot(displayedSnapshot, { isRecovery: true });
+  }
+
+  function startRestore(job) {
+    restoreInFlight = job;
+    isRestoring = true;
+    setRestoringUi(true);
+    var parsed;
+    try {
+      parsed = JSON.parse(job.json);
+      materializeAssets(parsed, 0);
+    } catch (e) {
+      console.warn('لقطة تالفة:', e);
+      recoverFromFailedRestore(job.meta);
+      return;
+    }
+    job.timer = setTimeout(function() {
+      // مهلة: اعتبرها فاشلة ولا تترك المحرر معطّلًا. ردّ متأخر
+      // من Fabric يُتجاهل برقم الجيل في رد النداء.
+      if (restoreInFlight === job) {
+        restoreSeq++;
+        recoverFromFailedRestore(job.meta);
+      }
+    }, 20000);
+    try {
+      canvas.loadFromJSON(parsed, function() {
+        clearTimeout(job.timer);
+        if (restoreInFlight !== job || job.seq !== restoreSeq) return; // رد قديم متجاوَز
+        restoreInFlight = null;
+        canvas.discardActiveObject();
+        resizeCanvas();
+        if (queuedRestore) {
+          var next = queuedRestore;
+          queuedRestore = null;
+          startRestore(next);
+          return;
+        }
+        displayedSnapshot = job.json;
+        if (job.meta && job.meta.onDone) job.meta.onDone();
+        finishRestoreCycle();
+      });
+    } catch (e) {
+      clearTimeout(job.timer);
+      console.warn('فشل تحميل لقطة:', e);
+      if (restoreInFlight === job) recoverFromFailedRestore(job.meta);
+    }
+  }
+
+  // طلب استعادة لقطة: إن كانت استعادة جارية يُحتفظ بالأحدث فقط،
+  // فلا تتنافس تحميلات غير متزامنة على الكانفس.
+  function applySnapshot(json, meta) {
+    var job = { seq: ++restoreSeq, json: json, meta: meta || {}, timer: null };
+    if (restoreInFlight) {
+      queuedRestore = job;
+      return;
+    }
+    startRestore(job);
   }
 
   function exitTextEditing() {
@@ -795,7 +1195,9 @@ window.addEventListener('load', function() {
     exitTextEditing();
     futureSnapshots.push(currentSnapshot);
     currentSnapshot = pastSnapshots.pop();
-    applySnapshot(currentSnapshot);
+    enforceHistoryBudget();
+    updateHistoryButtons();
+    applySnapshot(currentSnapshot, {});
   };
 
   window.redo = function() {
@@ -804,44 +1206,189 @@ window.addEventListener('load', function() {
     exitTextEditing();
     pastSnapshots.push(currentSnapshot);
     currentSnapshot = futureSnapshots.pop();
-    applySnapshot(currentSnapshot);
+    enforceHistoryBudget();
+    updateHistoryButtons();
+    applySnapshot(currentSnapshot, {});
   };
 
-  canvas.on('object:added', scheduleCommit);
-  canvas.on('object:removed', scheduleCommit);
-  canvas.on('object:modified', scheduleCommit);
-  canvas.on('path:created', scheduleCommit);
-  canvas.on('text:changed', scheduleCommit);
+  canvas.on('object:added', scheduleCommitFromCanvas);
+  canvas.on('object:removed', scheduleCommitFromCanvas);
+  canvas.on('object:modified', scheduleCommitFromCanvas);
+  canvas.on('path:created', scheduleCommitFromCanvas);
+  canvas.on('text:changed', scheduleCommitFromCanvas);
 
-  // استعادة المسودة المحلية إن وجدت.
-  (function restoreDraft() {
+  /* ── قرار المسودة عند الفتح: لا استعادة صامتة أبدًا ── */
+  function formatDraftDate(ts) {
+    try {
+      return new Date(ts).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (e) {
+      return new Date(ts).toLocaleString();
+    }
+  }
+
+  function hideDraftDialog() {
+    document.getElementById('draftOverlay').classList.remove('active');
+  }
+
+  function showDraftDialog(draft) {
+    var mine = draft.owner === sessionOwner;
+    document.getElementById('draftDialogTitle').textContent = mine
+      ? 'توجد مسودة محفوظة على هذا الجهاز'
+      : 'توجد مسودة لحساب آخر على هذا الجهاز';
+    document.getElementById('draftDialogText').textContent = mine
+      ? 'حُفظت المسودة في ' + formatDraftDate(draft.savedAt) +
+        ' وتنتهي في ' + formatDraftDate(draft.expiresAt) +
+        '. لن تُستعاد إلا إذا اخترت ذلك بنفسك.'
+      : 'لن نعرضها أو نستعيدها لأنها لا تخص الحساب المسجل حاليًا على هذا المتصفح. ' +
+        'يمكنك البدء دون حفظ مسودة جديدة (وتبقى مسودته كما هي)، أو حذفها والبدء من جديد.';
+    document.getElementById('draftDialogWarn').textContent = mine
+      ? 'إذا كان هذا جهازًا مشتركًا وليست هذه مسودتك، احذفها ولا تستعدها.'
+      : 'إذا كان هذا جهازًا مشتركًا، فالبدء دون حفظ هو الخيار الأسلم لصاحب المسودة.';
+    document.getElementById('draftRestoreBtn').style.display = mine ? '' : 'none';
+    document.getElementById('draftStartBtn').style.display = mine ? 'none' : '';
+    document.getElementById('draftOverlay').classList.add('active');
+    var focusBtn = document.getElementById(mine ? 'draftRestoreBtn' : 'draftStartBtn');
+    if (focusBtn) focusBtn.focus();
+  }
+
+  // قراءة المسودة وفحص مالكها وانتهائها وسلامتها البنيوية.
+  // المنتهية أو التالفة بنيويًا تُحذف فورًا دون عرض محتواها.
+  function readStoredDraft() {
     var raw = null;
-    try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) {}
-    if (!raw) return;
+    try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) { return null; }
+    if (!raw) return null;
+    if (raw.length > DRAFT_MAX_CHARS) { eraseStoredDraft(); return null; }
     var draft = null;
-    try { draft = JSON.parse(raw); } catch (e) {}
-    if (!draft || !draft.json || !Array.isArray(draft.json.objects) || draft.json.objects.length === 0) {
-      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+    try { draft = JSON.parse(raw); } catch (e) { eraseStoredDraft(); return null; }
+    if (!draft || typeof draft !== 'object' || !draft.json) { eraseStoredDraft(); return null; }
+    var savedAt = typeof draft.savedAt === 'number' ? draft.savedAt : NaN;
+    var expiresAt = typeof draft.expiresAt === 'number' ? draft.expiresAt : savedAt + DRAFT_TTL_MS;
+    if (!isFinite(savedAt) || !isFinite(expiresAt) || Date.now() > expiresAt) {
+      eraseStoredDraft();
+      setDraftStatus('انتهت مسودة سابقة على هذا الجهاز فحُذفت');
+      return null;
+    }
+    // مسودة قديمة بلا مالك: تُعامل كمسودة مجهولة وتُعرض للقرار
+    // الصريح فقط، ولا تُستعاد تلقائيًا.
+    var owner = typeof draft.owner === 'string' && draft.owner ? draft.owner : 'anonymous';
+    if (!validateSnapshotJson(draft.json)) {
+      eraseStoredDraft();
+      setDraftStatus('كانت مسودة سابقة تالفة فحُذفت');
+      return null;
+    }
+    return {
+      owner: owner,
+      savedAt: savedAt,
+      expiresAt: expiresAt,
+      exported: !!draft.exported,
+      json: draft.json
+    };
+  }
+
+  function offerStoredDraft() {
+    var draft = readStoredDraft();
+    if (!draft) return;
+    pendingDraft = draft;
+    showDraftDialog(draft);
+  }
+
+  window.restorePendingDraft = function() {
+    if (!pendingDraft) return;
+    var draft = pendingDraft;
+    if (draft.owner !== sessionOwner) return; // لا استعادة لمسودة غيرك
+    if (Date.now() > draft.expiresAt) {
+      pendingDraft = null;
+      eraseStoredDraft();
+      hideDraftDialog();
+      setDraftStatus('انتهت المسودة فحُذفت — يمكنك البدء من جديد');
       return;
     }
-    isRestoring = true;
-    canvas.loadFromJSON(draft.json, function() {
-      isRestoring = false;
-      canvas.discardActiveObject();
-      resizeCanvas();
-      currentSnapshot = JSON.stringify(canvas.toJSON());
+    var btn = document.getElementById('draftRestoreBtn');
+    btn.disabled = true;
+    btn.textContent = 'جاري فحص المسودة واستعادتها...';
+    preloadSnapshotImages(draft.json, function(ok) {
+      btn.disabled = false;
+      btn.textContent = 'استعادة المسودة';
+      if (!ok) {
+        pendingDraft = null;
+        eraseStoredDraft();
+        hideDraftDialog();
+        setDraftStatus('كانت المسودة تالفة فحُذفت — يمكنك البدء من جديد');
+        return;
+      }
+      pendingDraft = null;
+      hideDraftDialog();
+      var json = JSON.parse(JSON.stringify(draft.json));
+      extractAssets(json, 0);
+      currentSnapshot = JSON.stringify(json);
       pastSnapshots = [];
       futureSnapshots = [];
       if (draft.exported) savedSnapshot = currentSnapshot;
-      updateDirty();
       updateHistoryButtons();
-      setDraftStatus('استُعيدت مسودتك المحفوظة');
+      applySnapshot(currentSnapshot, {
+        isDraft: true,
+        onDone: function() {
+          enforceHistoryBudget();
+          setDraftStatus('استُعيدت مسودتك — تنتهي بعد 72 ساعة من آخر حفظ');
+        }
+      });
     });
-  })();
+  };
+
+  // مسودة حساب آخر: ابدأ دون لمسها ودون حفظ مسودة في هذه الجلسة.
+  window.startWithoutPendingDraft = function() {
+    if (!pendingDraft) return;
+    pendingDraft = null;
+    draftSuppressed = true;
+    hideDraftDialog();
+    setDraftStatus('الحفظ التلقائي للمسودة متوقف في هذه الجلسة حفاظًا على مسودة الحساب الآخر');
+  };
+
+  window.deletePendingDraft = function() {
+    if (!pendingDraft) return;
+    pendingDraft = null;
+    eraseStoredDraft();
+    hideDraftDialog();
+    setDraftStatus('حُذفت المسودة من هذا الجهاز — يمكنك البدء من جديد');
+  };
+
+  // حذف صريح من أسفل الصفحة: يمسح المسودة ويوقف إعادة حفظها
+  // في هذه الجلسة حتى لا تعود عند إغلاق الصفحة.
+  window.deleteLocalDraft = function() {
+    if (!confirm('حذف المسودة المحلية من هذا الجهاز وإيقاف حفظها التلقائي في هذه الجلسة؟ عملك الحالي على الشاشة لن يُمسح.')) return;
+    eraseStoredDraft();
+    draftSuppressed = true;
+    setDraftStatus('حُذفت المسودة المحلية وأُوقف حفظها في هذه الجلسة');
+  };
+
+  offerStoredDraft();
+
+  // تبويب آخر حذف المسودة أو بدّل الحساب أثناء انتظار القرار:
+  // حدّث القرار بدل العمل على نسخة قديمة.
+  window.addEventListener('storage', function(e) {
+    if (e.key === DRAFT_KEY && pendingDraft) {
+      pendingDraft = null;
+      hideDraftDialog();
+      offerStoredDraft();
+    } else if (e.key && /^sb-.*-auth-token$/.test(e.key)) {
+      if (currentDraftOwner() !== sessionOwner && !draftSuppressed) {
+        draftSuppressed = true;
+        setDraftStatus('تبدّل الحساب على هذا الجهاز — أوقفنا حفظ المسودة، أعد تحميل الصفحة');
+      }
+      if (pendingDraft) {
+        pendingDraft = null;
+        hideDraftDialog();
+        offerStoredDraft();
+      }
+    }
+  });
 
   window.addEventListener('beforeunload', function(e) {
-    flushHistory();
-    saveDraft();
+    // مسودة بانتظار قرار: لا تمسحها ولا تكتب فوقها عند المغادرة.
+    if (!pendingDraft) {
+      flushHistory();
+      saveDraft();
+    }
     if (isDirty) {
       e.preventDefault();
       e.returnValue = '';
@@ -944,7 +1491,7 @@ window.addEventListener('load', function() {
                       '<span class="font-name">' + font.name + '</span>';
       btn.onclick = function() {
         currentFont = font.name;
-        var applyNow = function() {
+        var applyNow = function() { whenRestored(function() {
           var obj = canvas.getActiveObject();
           if (obj && (obj.type === 'i-text' || obj.type === 'text')) {
             obj.set('fontFamily', font.name);
@@ -952,7 +1499,7 @@ window.addEventListener('load', function() {
             scheduleCommit();
           }
           buildFontGrid(document.getElementById('fontSearch').value);
-        };
+        }); };
         if (document.fonts && document.fonts.load) {
           document.fonts.load('20px "' + font.name + '"', sample).then(applyNow).catch(applyNow);
         } else {
@@ -1004,7 +1551,7 @@ window.addEventListener('load', function() {
     var size = parseInt(document.getElementById('fontSizeSlider').value);
     var fontName = currentFont;
 
-    var doAdd = function() {
+    var doAdd = function() { whenRestored(function() {
       var t = new fabric.IText(text, {
         left: 540, top: 540,
         fontFamily: fontName,
@@ -1023,7 +1570,7 @@ window.addEventListener('load', function() {
       canvas.add(t);
       canvas.setActiveObject(t);
       canvas.renderAll();
-    };
+    }); };
 
     if (document.fonts && document.fonts.load) {
       document.fonts.load('20px "' + fontName + '"', text).then(doAdd).catch(doAdd);
@@ -1037,7 +1584,7 @@ window.addEventListener('load', function() {
     if (!file) return;
     var reader = new FileReader();
     reader.onload = function(ev) {
-      fabric.Image.fromURL(ev.target.result, function(img) {
+      fabric.Image.fromURL(ev.target.result, function(img) { whenRestored(function() {
         var maxW = 540;
         if (img.width > maxW) img.scaleToWidth(maxW);
         img.set({
@@ -1050,7 +1597,7 @@ window.addEventListener('load', function() {
         canvas.add(img);
         canvas.setActiveObject(img);
         canvas.renderAll();
-      });
+      }); });
       e.target.value = '';
     };
     reader.readAsDataURL(file);
@@ -1252,12 +1799,12 @@ window.addEventListener('load', function() {
   window.duplicateSelected = function() {
     var obj = canvas.getActiveObject();
     if (!obj) { alert('اختر عنصراً أولاً'); return; }
-    obj.clone(function(cloned) {
+    obj.clone(function(cloned) { whenRestored(function() {
       cloned.set({ left: cloned.left + 30, top: cloned.top + 30 });
       canvas.add(cloned);
       canvas.setActiveObject(cloned);
       canvas.renderAll();
-    });
+    }); });
   };
   window.deleteSelected = function() {
     var objs = canvas.getActiveObjects();
@@ -1384,6 +1931,7 @@ window.addEventListener('load', function() {
     if (!confirm('هل تريد مسح كل شيء؟')) return;
     canvas.clear();
     canvas.backgroundColor = '#ffffff';
+    eraseStoredDraft();
     canvas.renderAll();
     scheduleCommit();
   };
@@ -1422,7 +1970,7 @@ window.addEventListener('load', function() {
       if (key === 'z' && !e.shiftKey) { e.preventDefault(); window.undo(); return; }
       if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); window.redo(); return; }
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && active && !typing) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && active && !typing && !isRestoring) {
       deleteSelected();
     }
   });
