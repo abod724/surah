@@ -7,9 +7,11 @@
 
   if (typeof window === 'undefined') return;
 
+  var montageAttempts = 0;
   function waitForMontage() {
     if (typeof images === 'undefined' || typeof pushHistory === 'undefined') {
-      setTimeout(waitForMontage, 500);
+      if (++montageAttempts > 40) { console.warn('filters-speeds: لم يجهز المونتاج'); return; }
+      setTimeout(waitForMontage, 250);
       return;
     }
     initFiltersSpeeds();
@@ -74,6 +76,7 @@
         gap: 6px;
       }
       .filter-btn {
+        min-height: 44px;
         padding: 8px 4px;
         border: 2px solid #e2e8f0;
         border-radius: 10px;
@@ -110,6 +113,7 @@
         gap: 6px;
       }
       .speed-btn {
+        min-height: 44px;
         padding: 10px 4px;
         border: 2px solid #e2e8f0;
         border-radius: 10px;
@@ -145,20 +149,16 @@
   }
 
   /* ═══ حقن الواجهة ═══ */
+  var injectAttempts = 0;
   function injectUI() {
-    // ننتظر تاب "الحركات" يجهز
-    setTimeout(function() {
-      var animatePanel = document.getElementById('panel-animate');
-      if (!animatePanel) {
-        setTimeout(injectUI, 500);
-        return;
-      }
-
-      var animateContent = document.getElementById('animateContent');
-      if (!animateContent) {
-        setTimeout(injectUI, 500);
-        return;
-      }
+    var animatePanel = document.getElementById('panel-animate');
+    var animateContent = document.getElementById('animateContent');
+    if (!animatePanel || !animateContent) {
+      if (++injectAttempts > 40) { console.warn('filters-speeds: لا يوجد panel-animate'); return; }
+      setTimeout(injectUI, 250);
+      return;
+    }
+    if (document.getElementById('filtersGrid')) return;
 
       // خلي الفلاتر تحت القسم الموجود
       var filtersHTML = `
@@ -176,12 +176,12 @@
 
       animateContent.insertAdjacentHTML('beforeend', filtersHTML);
 
-      renderFilters();
-      renderSpeeds();
-      setupFilterListeners();
-      setupSpeedListeners();
-
-    }, 1000);
+    renderFilters();
+    renderSpeeds();
+    setupFilterListeners();
+    setupSpeedListeners();
+    updateFilterUI();
+    updateSpeedUI();
   }
 
   /* ═══ رسم الفلاتر ═══ */
@@ -193,7 +193,10 @@
     FILTERS.forEach(function(filter) {
       var btn = document.createElement('button');
       btn.className = 'filter-btn';
+      btn.type = 'button';
       btn.dataset.filter = filter.id;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.setAttribute('aria-label', 'فلتر ' + filter.name);
       btn.innerHTML = '<span class="filter-emoji">' + filter.emoji + '</span>' +
                       '<span class="filter-name">' + filter.name + '</span>';
       grid.appendChild(btn);
@@ -211,7 +214,10 @@
       btn.className = 'speed-btn';
       if (speed.value < 1) btn.classList.add('slow');
       if (speed.value > 1) btn.classList.add('fast');
+      btn.type = 'button';
       btn.dataset.speed = speed.value;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.setAttribute('aria-label', 'سرعة ' + speed.label);
       btn.textContent = speed.label;
       btn.title = speed.name;
       grid.appendChild(btn);
@@ -234,9 +240,8 @@
       applyFilter(filterId);
     });
 
-    // أحداث خارجية لتحديث الحالة
-    document.addEventListener('selectionChanged', updateFilterUI);
-    setInterval(updateFilterUI, 800);
+    document.addEventListener('resha:selectionChanged', updateFilterUI);
+    document.addEventListener('resha:historyChanged', updateFilterUI);
   }
 
   /* ═══ أحداث السرعات ═══ */
@@ -260,7 +265,8 @@
       applySpeed(speedValue);
     });
 
-    setInterval(updateSpeedUI, 800);
+    document.addEventListener('resha:selectionChanged', updateSpeedUI);
+    document.addEventListener('resha:historyChanged', updateSpeedUI);
   }
 
   /* ═══ تطبيق الفلتر ═══ */
@@ -271,22 +277,22 @@
     var filter = FILTERS.find(function(f) { return f.id === filterId; });
     if (!filter) return;
 
-    // احفظ الفلتر في العنصر
+    // احفظ الفلتر في العنصر (منزلقات الألوان تبقى كما هي وتُدمج معه)
     item.filter = filterId;
 
-    // طبّق الفلتر على العنصر
+    // طبّق الفلتر الجاهز + منزلقات الألوان معًا
+    var combined = (typeof getItemFilterCss === 'function') ? getItemFilterCss(item) : (filter.css === 'none' ? '' : filter.css);
     if (item.type === 'video') {
-      // للفيديو: نستخدم CSS filter
-      item.media.style.filter = filter.css === 'none' ? '' : filter.css;
+      item.media.style.filter = combined;
     } else {
-      // للصورة: نطبّق على img مباشرة
-      item.img.style.filter = filter.css === 'none' ? '' : filter.css;
+      item.img.style.filter = combined;
     }
 
     // حدّث الواجهة
     updateFilterUI();
     if (typeof pushHistory === 'function') pushHistory();
     if (typeof renderImagesGrid === 'function') renderImagesGrid();
+    if (typeof redrawStaticPreview === 'function') redrawStaticPreview();
     if (typeof activateCanvasForDrag === 'function') activateCanvasForDrag();
     if (typeof showToast === 'function') showToast('تم تطبيق: ' + filter.emoji + ' ' + filter.name);
   }
@@ -299,7 +305,8 @@
       return;
     }
 
-    // احفظ السرعة
+    // سرعة تشغيل الفيديو فقط — لا تمس سرعة الحركة
+    item.playbackRate = speedValue;
     item.speed = speedValue;
 
     // طبّق على الفيديو
@@ -309,16 +316,21 @@
       console.warn('Speed apply error:', e);
     }
 
-    // عدّل المدة
+    // عدّل المدة، إلا إن حدد المستخدم مدة مخصصة صريحة فتبقى.
     var baseDur = item.trim ? (item.trim.end - item.trim.start) : (item.originalDuration || item.duration * (1 / (item._oldSpeed || 1)));
-    item.duration = baseDur / speedValue;
+    if (item.customDuration) {
+      if (typeof showToast === 'function') showToast('المدة المخصصة (' + item.customDuration + ' ث) باقية رغم تغيير السرعة');
+    } else {
+      item.duration = baseDur / speedValue;
+    }
 
     // حدّث الواجهة
     updateSpeedUI();
     if (typeof pushHistory === 'function') pushHistory();
     if (typeof renderImagesGrid === 'function') renderImagesGrid();
     if (typeof updateInfo === 'function') updateInfo();
-    if (typeof showToast === 'function') showToast('السرعة: ' + speedValue + 'x');
+    if (typeof renderTimeline === 'function') renderTimeline();
+    if (!item.customDuration && typeof showToast === 'function') showToast('السرعة: ' + speedValue + 'x');
   }
 
   /* ═══ تحديث واجهة الفلاتر ═══ */
@@ -329,7 +341,9 @@
     }
 
     document.querySelectorAll('.filter-btn').forEach(function(btn) {
-      btn.classList.toggle('active', btn.dataset.filter === currentFilterId);
+      var active = btn.dataset.filter === currentFilterId;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
   }
 
@@ -341,13 +355,15 @@
       var item = images[selectedImageIndex];
       if (item.type === 'video') {
         isVideo = true;
-        currentSpeed = item.speed !== undefined ? item.speed : 1;
+        currentSpeed = item.playbackRate !== undefined ? item.playbackRate : (item.speed !== undefined ? item.speed : 1);
       }
     }
 
     document.querySelectorAll('.speed-btn').forEach(function(btn) {
       var val = parseFloat(btn.dataset.speed);
-      btn.classList.toggle('active', isVideo && val === currentSpeed);
+      var active = isVideo && val === currentSpeed;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.style.opacity = isVideo ? '1' : '0.5';
       btn.style.pointerEvents = isVideo ? 'auto' : 'none';
     });
@@ -357,9 +373,15 @@
   // نحتاج نعدّل drawImageInCell عشان يطبق الفلتر
   var _origDrawImageInCell = null;
 
+  var patchAttempts = 0;
+  var filterSupportWarned = false;
   function patchDrawFunction() {
+    // montage.js يطبق الفلتر الجاهز + منزلقات الألوان داخل
+    // drawImageInCell نفسه؛ التغليف هنا كان سيطبق الجاهز مرتين.
+    if (window._reshaDrawHandlesFilter) return;
     if (typeof drawImageInCell === 'undefined') {
-      setTimeout(patchDrawFunction, 500);
+      if (++patchAttempts > 40) return;
+      setTimeout(patchDrawFunction, 250);
       return;
     }
     if (_origDrawImageInCell) return; // تم بالفعل
@@ -376,7 +398,14 @@
         }
       }
 
-      if (filterCss !== 'none') {
+      if (filterCss !== 'none' && typeof ctx.filter === 'undefined') {
+        if (!filterSupportWarned) {
+          filterSupportWarned = true;
+          console.warn('هذا المتصفح لا يدعم ctx.filter؛ قد لا تظهر الفلاتر في التصدير');
+          if (typeof showToast === 'function') showToast('تنبيه: متصفحك قد لا يُظهر الفلاتر في الفيديو المصدّر');
+        }
+        _origDrawImageInCell.apply(this, arguments);
+      } else if (filterCss !== 'none') {
         ctx.save();
         ctx.filter = filterCss;
         _origDrawImageInCell.apply(this, arguments);
@@ -390,9 +419,6 @@
 
   patchDrawFunction();
 
-  /* ═══ الانتظار للتحميل ═══ */
-  setTimeout(function() {
-    waitForMontage();
-  }, 500);
+  waitForMontage();
 
 })();
