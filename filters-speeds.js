@@ -305,7 +305,34 @@
       return;
     }
 
+    speedValue = parseFloat(speedValue);
+    if (!isFinite(speedValue) || speedValue <= 0) return;
+
+    // السرعة السابقة قبل الكتابة فوقها: هي التي أنتجت item.duration
+    // الحالية، فالمدة الأساسية = duration × السرعة السابقة. بدون حفظها
+    // كان كل تغيير متتابع يقسم المدة المعدّلة أصلًا فيفسدها تراكميًا.
+    var prevSpeed = parseFloat(item.playbackRate !== undefined ? item.playbackRate
+      : (item.speed !== undefined ? item.speed : item._oldSpeed));
+    if (!isFinite(prevSpeed) || prevSpeed <= 0) prevSpeed = 1;
+
+    // المدة الأساسية (عند سرعة 1x): القص أولًا، ثم المدة الأصلية
+    // المحفوظة، ثم استرجاعها من المدة الحالية والسرعة السابقة.
+    var trimDur = (item.trim && isFinite(item.trim.end) && isFinite(item.trim.start))
+      ? item.trim.end - item.trim.start : 0;
+    var baseDur = 0;
+    if (trimDur > 0) {
+      baseDur = trimDur;
+    } else if (isFinite(item.originalDuration) && item.originalDuration > 0) {
+      baseDur = item.originalDuration;
+    } else if (isFinite(item.duration) && item.duration > 0 && !item.customDuration) {
+      baseDur = item.duration * prevSpeed;
+      // ثبّتها حتى لا يعتمد أي تغيير لاحق على الاسترجاع مرة أخرى.
+      // (مع مدة مخصصة تكون duration هي المخصصة لا الأساسية، فلا نثبّت.)
+      item.originalDuration = baseDur;
+    }
+
     // سرعة تشغيل الفيديو فقط — لا تمس سرعة الحركة
+    item._oldSpeed = speedValue;
     item.playbackRate = speedValue;
     item.speed = speedValue;
 
@@ -317,10 +344,9 @@
     }
 
     // عدّل المدة، إلا إن حدد المستخدم مدة مخصصة صريحة فتبقى.
-    var baseDur = item.trim ? (item.trim.end - item.trim.start) : (item.originalDuration || item.duration * (1 / (item._oldSpeed || 1)));
     if (item.customDuration) {
       if (typeof showToast === 'function') showToast('المدة المخصصة (' + item.customDuration + ' ث) باقية رغم تغيير السرعة');
-    } else {
+    } else if (baseDur > 0) {
       item.duration = baseDur / speedValue;
     }
 

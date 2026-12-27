@@ -69,6 +69,8 @@ body {
   transition: all 0.2s;
 }
 .header-btn:active { transform: scale(0.95); background: rgba(255,255,255,0.2); }
+.header-btn:disabled { opacity: 0.35; cursor: default; }
+.header-actions { display: flex; gap: 8px; }
 .container { max-width: 1200px; margin: 0 auto; padding: 16px; }
 .canvas-wrapper {
   background: var(--card);
@@ -452,10 +454,12 @@ label {
     <div class="header-logo-icon">🖌️</div>
     <div>
       <div class="header-logo-text">ريشة</div>
-      <div class="header-logo-sub">المحرر المتقدم</div>
+      <div class="header-logo-sub" id="draftStatus">المحرر المتقدم</div>
     </div>
   </div>
-  <div>
+  <div class="header-actions">
+    <button class="header-btn" id="undoBtn" onclick="undo()" title="تراجع (Ctrl+Z)" aria-label="تراجع" disabled>↷</button>
+    <button class="header-btn" id="redoBtn" onclick="redo()" title="إعادة (Ctrl+Shift+Z)" aria-label="إعادة" disabled>↶</button>
     <button class="header-btn" onclick="exportPNG()" title="تحميل">⬇</button>
   </div>
 </div>
@@ -679,6 +683,171 @@ window.addEventListener('load', function() {
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', function() { setTimeout(resizeCanvas, 100); });
 
+  /* ═══════════════════════════════════════
+     التراجع/الإعادة + مسودة محلية + تحذير مغادرة
+     لقطات JSON من Fabric؛ كل تعديل يجدول لقطة (مدمجة عند
+     المنزلقات والكتابة) وتُحفظ مسودة في localStorage.
+     ═══════════════════════════════════════ */
+  var DRAFT_KEY = 'resha-editor-draft-v1';
+  var HISTORY_LIMIT = 30;
+  var pastSnapshots = [];
+  var futureSnapshots = [];
+  var currentSnapshot = JSON.stringify(canvas.toJSON());
+  var savedSnapshot = currentSnapshot; // آخر حالة مصدّرة (أو البداية)
+  var isDirty = false;
+  var isRestoring = false;
+  var commitTimer = null;
+  var draftTimer = null;
+
+  function setDraftStatus(text) {
+    var el = document.getElementById('draftStatus');
+    if (el) el.textContent = text;
+  }
+
+  function updateHistoryButtons() {
+    var undoBtn = document.getElementById('undoBtn');
+    var redoBtn = document.getElementById('redoBtn');
+    if (undoBtn) undoBtn.disabled = pastSnapshots.length === 0;
+    if (redoBtn) redoBtn.disabled = futureSnapshots.length === 0;
+  }
+
+  function updateDirty() {
+    // كانفس فارغ لا يستحق تحذيرًا حتى لو اختلف عن آخر تصدير.
+    isDirty = currentSnapshot !== savedSnapshot && canvas.getObjects().length > 0;
+  }
+
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    try {
+      if (canvas.getObjects().length === 0) {
+        localStorage.removeItem(DRAFT_KEY);
+        return;
+      }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        v: 1,
+        savedAt: Date.now(),
+        exported: !isDirty,
+        json: JSON.parse(currentSnapshot)
+      }));
+      setDraftStatus('مسودة محفوظة تلقائيًا');
+    } catch (e) {
+      // امتلاء المساحة (صور كبيرة): العمل يبقى في الذاكرة،
+      // وتحذير المغادرة يظل فعّالًا لأن isDirty لم يتغير.
+      console.warn('تعذّر حفظ المسودة المحلية:', e);
+      setDraftStatus('تعذّر حفظ المسودة — صدّر عملك');
+    }
+  }
+
+  function scheduleDraftSave() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 600);
+  }
+
+  function commitHistory() {
+    commitTimer = null;
+    if (isRestoring) return;
+    var json = JSON.stringify(canvas.toJSON());
+    if (json === currentSnapshot) return;
+    pastSnapshots.push(currentSnapshot);
+    if (pastSnapshots.length > HISTORY_LIMIT) pastSnapshots.shift();
+    futureSnapshots = [];
+    currentSnapshot = json;
+    updateDirty();
+    updateHistoryButtons();
+    scheduleDraftSave();
+  }
+
+  // دمج التعديلات المتتابعة السريعة (منزلقات، كتابة) في خطوة واحدة.
+  function scheduleCommit() {
+    if (isRestoring) return;
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(commitHistory, 350);
+  }
+
+  function flushHistory() {
+    if (commitTimer) {
+      clearTimeout(commitTimer);
+      commitHistory();
+    }
+  }
+
+  function applySnapshot(json) {
+    isRestoring = true;
+    canvas.loadFromJSON(json, function() {
+      isRestoring = false;
+      canvas.discardActiveObject();
+      resizeCanvas();
+      updateDirty();
+      updateHistoryButtons();
+      scheduleDraftSave();
+    });
+  }
+
+  function exitTextEditing() {
+    var obj = canvas.getActiveObject();
+    if (obj && obj.isEditing && obj.exitEditing) obj.exitEditing();
+  }
+
+  window.undo = function() {
+    flushHistory();
+    if (pastSnapshots.length === 0) return;
+    exitTextEditing();
+    futureSnapshots.push(currentSnapshot);
+    currentSnapshot = pastSnapshots.pop();
+    applySnapshot(currentSnapshot);
+  };
+
+  window.redo = function() {
+    flushHistory();
+    if (futureSnapshots.length === 0) return;
+    exitTextEditing();
+    pastSnapshots.push(currentSnapshot);
+    currentSnapshot = futureSnapshots.pop();
+    applySnapshot(currentSnapshot);
+  };
+
+  canvas.on('object:added', scheduleCommit);
+  canvas.on('object:removed', scheduleCommit);
+  canvas.on('object:modified', scheduleCommit);
+  canvas.on('path:created', scheduleCommit);
+  canvas.on('text:changed', scheduleCommit);
+
+  // استعادة المسودة المحلية إن وجدت.
+  (function restoreDraft() {
+    var raw = null;
+    try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) {}
+    if (!raw) return;
+    var draft = null;
+    try { draft = JSON.parse(raw); } catch (e) {}
+    if (!draft || !draft.json || !Array.isArray(draft.json.objects) || draft.json.objects.length === 0) {
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+      return;
+    }
+    isRestoring = true;
+    canvas.loadFromJSON(draft.json, function() {
+      isRestoring = false;
+      canvas.discardActiveObject();
+      resizeCanvas();
+      currentSnapshot = JSON.stringify(canvas.toJSON());
+      pastSnapshots = [];
+      futureSnapshots = [];
+      if (draft.exported) savedSnapshot = currentSnapshot;
+      updateDirty();
+      updateHistoryButtons();
+      setDraftStatus('استُعيدت مسودتك المحفوظة');
+    });
+  })();
+
+  window.addEventListener('beforeunload', function(e) {
+    flushHistory();
+    saveDraft();
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
   var QUICK_COLORS = [
     '#000000', '#ffffff', '#dc2626', '#ea580c', '#f59e0b', '#facc15',
     '#84cc16', '#16a34a', '#10b981', '#14b8a6', '#0891b2', '#0ea5e9',
@@ -696,7 +865,7 @@ window.addEventListener('load', function() {
       quickColorsEl.querySelectorAll('.color-swatch').forEach(function(s) { s.classList.remove('active'); });
       sw.classList.add('active');
       var obj = canvas.getActiveObject();
-      if (obj) { obj.set('fill', c); canvas.renderAll(); }
+      if (obj) { obj.set('fill', c); canvas.renderAll(); scheduleCommit(); }
     };
     quickColorsEl.appendChild(sw);
   });
@@ -780,6 +949,7 @@ window.addEventListener('load', function() {
           if (obj && (obj.type === 'i-text' || obj.type === 'text')) {
             obj.set('fontFamily', font.name);
             canvas.renderAll();
+            scheduleCommit();
           }
           buildFontGrid(document.getElementById('fontSearch').value);
         };
@@ -806,6 +976,7 @@ window.addEventListener('load', function() {
     var size = parseInt(document.getElementById('fontSizeSlider').value);
     obj.set({ fill: color, fontSize: size });
     canvas.renderAll();
+    scheduleCommit();
   }
 
   document.getElementById('fontSizeSlider').addEventListener('input', function(e) {
@@ -815,7 +986,7 @@ window.addEventListener('load', function() {
 
   document.getElementById('newTextColor').addEventListener('input', function(e) {
     var obj = canvas.getActiveObject();
-    if (obj) { obj.set('fill', e.target.value); canvas.renderAll(); }
+    if (obj) { obj.set('fill', e.target.value); canvas.renderAll(); scheduleCommit(); }
   });
 
   window.toggleTab = function(name, btn) {
@@ -1069,12 +1240,14 @@ window.addEventListener('load', function() {
     if (!obj) { alert('اختر عنصراً أولاً'); return; }
     canvas.bringForward(obj);
     canvas.renderAll();
+    scheduleCommit();
   };
   window.sendBackward = function() {
     var obj = canvas.getActiveObject();
     if (!obj) { alert('اختر عنصراً أولاً'); return; }
     canvas.sendBackwards(obj);
     canvas.renderAll();
+    scheduleCommit();
   };
   window.duplicateSelected = function() {
     var obj = canvas.getActiveObject();
@@ -1089,31 +1262,35 @@ window.addEventListener('load', function() {
   window.deleteSelected = function() {
     var objs = canvas.getActiveObjects();
     if (objs.length === 0) { alert('اختر عنصراً أولاً'); return; }
+    var msg = objs.length === 1 ? 'حذف هذا العنصر؟' : 'حذف ' + objs.length + ' عناصر؟';
+    if (!confirm(msg)) return;
     objs.forEach(function(o) { canvas.remove(o); });
     canvas.discardActiveObject();
     canvas.renderAll();
+    scheduleCommit();
   };
   window.straightenSelected = function() {
     var obj = canvas.getActiveObject();
     if (!obj) { alert('اختر عنصراً أولاً'); return; }
     obj.set('angle', 0);
     canvas.renderAll();
+    scheduleCommit();
     document.getElementById('rotationSlider').value = 0;
     document.getElementById('rotationValue').textContent = '0';
   };
   window.changeRotation = function(val) {
     document.getElementById('rotationValue').textContent = val;
     var obj = canvas.getActiveObject();
-    if (obj) { obj.set('angle', parseInt(val)); canvas.renderAll(); }
+    if (obj) { obj.set('angle', parseInt(val)); canvas.renderAll(); scheduleCommit(); }
   };
   window.changeOpacity = function(val) {
     document.getElementById('opacityValue').textContent = val;
     var obj = canvas.getActiveObject();
-    if (obj) { obj.set('opacity', val / 100); canvas.renderAll(); }
+    if (obj) { obj.set('opacity', val / 100); canvas.renderAll(); scheduleCommit(); }
   };
   window.changeTextColor = function(color) {
     var obj = canvas.getActiveObject();
-    if (obj) { obj.set('fill', color); canvas.renderAll(); }
+    if (obj) { obj.set('fill', color); canvas.renderAll(); scheduleCommit(); }
   };
 
   canvas.on('selection:created', updateControls);
@@ -1170,6 +1347,7 @@ window.addEventListener('load', function() {
     }
     obj.applyFilters();
     canvas.renderAll();
+    scheduleCommit();
   };
 
   var isDrawing = false;
@@ -1207,26 +1385,45 @@ window.addEventListener('load', function() {
     canvas.clear();
     canvas.backgroundColor = '#ffffff';
     canvas.renderAll();
+    scheduleCommit();
   };
 
   window.exportPNG = function() {
     if (window.goatcounter && window.goatcounter.count) {
       window.goatcounter.count({ path: 'editor-تحميل-تصميم', title: 'تحميل تصميم من المحرر', event: true });
     }
+    flushHistory();
     canvas.discardActiveObject();
     canvas.renderAll();
-    var dataURL = canvas.toDataURL({ format: 'png', quality: 1, multiplier: 2 });
+    // دقة ثابتة لا تعتمد على الشاشة: الكانفس المعروض مصغّر بـzoom
+    // حسب عرض الجهاز، فالمضاعف يُحسب ليصل الجانب الطويل إلى 1080px
+    // دائمًا (أبعاد التصميم الأصلية) مهما صغرت الشاشة.
+    var EXPORT_LONG_SIDE = 1080;
+    var displayLongSide = Math.max(canvas.getWidth(), canvas.getHeight()) || EXPORT_LONG_SIDE;
+    // ‎-0.01‎ حتى لا يقرّب Fabric الناتج إلى 1081 بفعل الفاصلة العائمة.
+    var multiplier = (EXPORT_LONG_SIDE - 0.01) / displayLongSide;
+    var dataURL = canvas.toDataURL({ format: 'png', quality: 1, multiplier: multiplier });
     var link = document.createElement('a');
     link.download = 'resha-' + Date.now() + '.png';
     link.href = dataURL;
     link.click();
+    savedSnapshot = currentSnapshot;
+    updateDirty();
+    saveDraft();
   };
 
   document.addEventListener('keydown', function(e) {
-    if ((e.key === 'Delete' || e.key === 'Backspace') && canvas.getActiveObject()) {
-      if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
-        deleteSelected();
-      }
+    var tag = document.activeElement ? document.activeElement.tagName : '';
+    var typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    var active = canvas.getActiveObject();
+    if (active && active.isEditing) typing = true;
+    if (!typing && (e.ctrlKey || e.metaKey)) {
+      var key = (e.key || '').toLowerCase();
+      if (key === 'z' && !e.shiftKey) { e.preventDefault(); window.undo(); return; }
+      if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); window.redo(); return; }
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && active && !typing) {
+      deleteSelected();
     }
   });
 
