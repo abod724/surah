@@ -352,6 +352,47 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------
+-- 3ب) قيود حجم data/thumbnail: تحذير ومقترح معلّق — لا تُفعَّل هنا
+-- ---------------------------------------------------------------------
+-- لا توجد قيود حجم فعّالة على projects.data/thumbnail في هذا الملف
+-- عمدًا، رغم أنها مطلوبة ضد تضخيم الصفوف، لأن تفعيلها الآن خطر:
+--   - قيد CHECK عادي يتحقق من الصفوف الموجودة عند إضافته، فيفشل
+--     الملف كاملًا (معاملة واحدة) إن وُجد مشروع قديم بصور Data URL
+--     داخل data/thumbnail فوق الحد — وهي مشاريع مشروعة قائمة
+--     تُرحَّل صورها إلى Storage عند أول حفظ لاحق فقط.
+--   - حتى NOT VALID (لا يتحقق من الموجود) يُفرض على أي INSERT أو
+--     UPDATE لاحق، فيمنع تعديل مشروع قديم كبير (حتى إعادة تسمية)
+--     ما لم يُصغَّر data/thumbnail في التحديث نفسه.
+--   - الأحجام المشروعة الفعلية غير مقاسة بعد، فأي رقم يُفرض الآن
+--     تخمين قد يكسر حفظًا مشروعًا.
+-- الترتيب الآمن المقترح (يدوي في staging، بعد قياس لا قبله):
+--   1) قِس التوزيع الحالي قراءةً فقط، مثلًا:
+--      select count(*),
+--             max(octet_length(data::text)) as data_max,
+--             percentile_cont(0.99) within group
+--               (order by octet_length(data::text)) as data_p99,
+--             max(octet_length(coalesce(thumbnail,''))) as thumb_max
+--        from public.projects;
+--      وعدّ الصفوف فوق أي حد مرشح قبل اختياره.
+--   2) اختر حدًا فوق أكبر حجم مشروع فعلي بهامش واضح (ضعف على
+--      الأقل). نقطتا بدء للمناقشة فقط — لا اعتماد — إن أظهر القياس
+--      أن المشاريع الجديدة (مسارات Storage لا صور مضمّنة) أصغر
+--      بكثير: data حتى 5MiB وthumbnail حتى 1MiB.
+--   3) أضف القيدين NOT VALID أولًا، وراقب رفض الحفظ، وبعد ترحيل
+--      المشاريع القديمة ذات Data URL أو قرار واعٍ بشأنها شغّل
+--      VALIDATE CONSTRAINT. صياغة مقترحة (معلّقة، لا تُنفَّذ):
+--      alter table public.projects add constraint projects_data_size_chk
+--        check (octet_length(data::text) <= 5242880) not valid;
+--      alter table public.projects add constraint projects_thumbnail_size_chk
+--        check (thumbnail is null
+--               or octet_length(thumbnail) <= 1048576) not valid;
+--      -- لاحقًا بعد الترحيل:
+--      -- alter table public.projects validate constraint projects_data_size_chk;
+--      -- alter table public.projects validate constraint projects_thumbnail_size_chk;
+--   ملاحظة كلفة: octet_length(data::text) يحوّل JSON لنص عند كل
+--   كتابة؛ مقبول بحجم صف مشروع، لكن يُقاس في staging إن كبرت الصفوف.
+
 create index if not exists projects_user_created_idx
   on public.projects (user_id, created_at desc);
 create index if not exists projects_public_gallery_idx
@@ -524,10 +565,29 @@ alter table public.blocks   enable row level security;
 -- RLS؛ فرضها على المالك يكسرها.
 
 -- صلاحيات ضيقة: العميل لا يملك أصلًا صلاحية كتابة الأعمدة المحمية.
-revoke all on public.projects from anon, authenticated;
-revoke all on public.likes    from anon, authenticated;
-revoke all on public.reports  from anon, authenticated;
-revoke all on public.blocks   from anon, authenticated;
+-- السحب يشمل PUBLIC صراحة: كل دور عضو ضمنيًا في PUBLIC، فبقاء منحة
+-- لـPUBLIC يبقي الوصول رغم سحب anon/authenticated. السحب من PUBLIC
+-- لا يلغي المنح الصريحة لأدوار بعينها، لذلك تُسحب الثلاثة معًا ثم
+-- تُعاد منح ضيقة صريحة أدناه فقط. لا يمس هذا مالك الجداول ولا
+-- service_role (تجاوز RLS/صلاحياته من إعداد Supabase). تحذير: هذا
+-- لا يغيّر الامتيازات الافتراضية (default privileges) للكائنات
+-- المستقبلية؛ أي جدول/دالة تُنشأ لاحقًا قد تعود بمنح PUBLIC تلقائيًا
+-- حسب إعداد المشروع، فيلزم مراجعة pg_default_acl وسحب صريح عند كل
+-- إنشاء جديد بدل تغيير الافتراضيات هنا (تغييرها يعتمد على الدور
+-- المنشئ وقد يكسر ترحيلات لاحقة متوقعة، فهو قرار منفصل في staging).
+-- لا نسحب صلاحيات جدول storage.objects من PUBLIC هنا: تديرها
+-- Supabase لخدمة Storage والتحكم الفعلي بسياسات القسم 8؛ العبث
+-- بصلاحيات الجدول قد يكسر Storage API، فيبقى تحذيرًا لا تطبيقًا.
+-- نمط (select auth.uid()) في سياسات RLS/Storage أدناه مقصود
+-- (تحذير auth_rls_initplan): يُقيَّم مرة واحدة كـinitplan بدل مرة
+-- لكل صف، والمعنى مطابق تمامًا لـauth.uid() المباشرة (نفس القيمة،
+-- وnull للزائر). الاستدعاءات الأربعة المتبقية مباشرة داخل دالتَي
+-- increment_views/get_blocked_users في القسم 7 عمدًا: تُقيَّم مرة
+-- لكل نداء دالة لا لكل صف معروض، فلا مكسب أداء من لفّها.
+revoke all on public.projects from public, anon, authenticated;
+revoke all on public.likes    from public, anon, authenticated;
+revoke all on public.reports  from public, anon, authenticated;
+revoke all on public.blocks   from public, anon, authenticated;
 
 grant select on public.projects to anon, authenticated;
 grant insert (user_id, name, data, thumbnail, category, is_public)
@@ -547,7 +607,7 @@ create policy resha_projects_select
   for select
   to anon, authenticated
   using (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     or (is_public and not is_hidden)
   );
 
@@ -557,7 +617,7 @@ create policy resha_projects_insert_own
   for insert
   to authenticated
   with check (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     and not is_hidden
     and views = 0
     and likes_count = 0
@@ -568,15 +628,15 @@ create policy resha_projects_update_own
   on public.projects
   for update
   to authenticated
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
 
 drop policy if exists resha_projects_delete_own on public.projects;
 create policy resha_projects_delete_own
   on public.projects
   for delete
   to authenticated
-  using (user_id = auth.uid());
+  using (user_id = (select auth.uid()));
 
 -- likes: المستخدم يرى/يحذف إعجابه هو، ويعجب بمشروع عام غير مخفي.
 drop policy if exists resha_likes_select_own on public.likes;
@@ -584,7 +644,7 @@ create policy resha_likes_select_own
   on public.likes
   for select
   to authenticated
-  using (user_id = auth.uid());
+  using (user_id = (select auth.uid()));
 
 drop policy if exists resha_likes_insert_visible on public.likes;
 create policy resha_likes_insert_visible
@@ -592,7 +652,7 @@ create policy resha_likes_insert_visible
   for insert
   to authenticated
   with check (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     and exists (
       select 1 from public.projects p
       where p.id = project_id
@@ -606,7 +666,7 @@ create policy resha_likes_delete_own
   on public.likes
   for delete
   to authenticated
-  using (user_id = auth.uid());
+  using (user_id = (select auth.uid()));
 
 -- reports: المبلِّغ يرى بلاغاته هو فقط (لذلك عدّ البلاغات من
 -- المتصفح في العميل الحالي لن يرى إلا بلاغه؛ الإخفاء الفعلي يقوم
@@ -617,7 +677,7 @@ create policy resha_reports_select_own
   on public.reports
   for select
   to authenticated
-  using (reporter_id = auth.uid());
+  using (reporter_id = (select auth.uid()));
 
 drop policy if exists resha_reports_insert_visible on public.reports;
 create policy resha_reports_insert_visible
@@ -625,13 +685,13 @@ create policy resha_reports_insert_visible
   for insert
   to authenticated
   with check (
-    reporter_id = auth.uid()
+    reporter_id = (select auth.uid())
     and exists (
       select 1 from public.projects p
       where p.id = project_id
         and p.is_public
         and not p.is_hidden
-        and p.user_id <> auth.uid()
+        and p.user_id <> (select auth.uid())
     )
   );
 
@@ -643,7 +703,7 @@ create policy resha_blocks_select_own
   on public.blocks
   for select
   to authenticated
-  using (blocker_id = auth.uid());
+  using (blocker_id = (select auth.uid()));
 
 drop policy if exists resha_blocks_insert_own on public.blocks;
 create policy resha_blocks_insert_own
@@ -651,8 +711,8 @@ create policy resha_blocks_insert_own
   for insert
   to authenticated
   with check (
-    blocker_id = auth.uid()
-    and blocked_id <> auth.uid()
+    blocker_id = (select auth.uid())
+    and blocked_id <> (select auth.uid())
   );
 
 drop policy if exists resha_blocks_delete_own on public.blocks;
@@ -660,7 +720,7 @@ create policy resha_blocks_delete_own
   on public.blocks
   for delete
   to authenticated
-  using (blocker_id = auth.uid());
+  using (blocker_id = (select auth.uid()));
 
 -- ---------------------------------------------------------------------
 -- 7) دوال RPC آمنة (نفس أسماء/وسائط العميل الحالي)
@@ -728,13 +788,22 @@ grant  execute on function public.get_blocked_users()   to authenticated;
 --      اعتماد هذه الحاوية إلى إنشاء مسودة مشروع أولًا للحصول على
 --      project_id، أو اتفاق مسار آخر يُراجع في staging. تطبيق هذا
 --      القسم وحده لا ينقل العميل الحالي إليها.
---    حد الحجم 100MB مقترح للمراجعة مقابل أحجام الفيديو الفعلية؛
+--    حد الحجم 250MiB (262144000 بايت) مقترح: العميل يسمح بفيديو
+--    حتى 200MB، فحد 100MB السابق كان سيكسر فيديو مشروعًا عند
+--    الترحيل لهذه الحاوية. 250MiB فوق 200MB بهامش يغطي اختلاف
+--    تعريف MB/MiB. تحذيران قبل الاعتماد: (أ) الحد الفعلي هو
+--    الأصغر بين حد الحاوية وحد Storage العام لخطة/مشروع Supabase،
+--    فإن كان العام أقل من 200MB بقي الفيديو مكسورًا رغم هذا الرقم
+--    — يُتحقق ويُختبر ملف ~200MB فعليًا في staging؛ (ب) رفع الحد
+--    يرفع كلفة/إساءة الرفع، ويبقى مقبولًا هنا لأن سياسات الرفع
+--    للمالك داخل مشروعه فقط، لكنه لا يغني عن تضييق MIME أدناه.
+--    عند وجود الحاوية مسبقًا يرفع on conflict أدناه حدها لهذا الرقم.
 --    أنواع MIME تُترك مفتوحة هنا حتى لا ينكسر webm/صوت/شعار،
 --    ويُفضّل تضييقها بعد جرد الامتدادات الفعلية.
 -- ---------------------------------------------------------------------
 
 insert into storage.buckets (id, name, public, file_size_limit)
-values ('project-media', 'project-media', false, 104857600)
+values ('project-media', 'project-media', false, 262144000)
 on conflict (id) do update
   set public = false,
       file_size_limit = excluded.file_size_limit;
@@ -749,7 +818,7 @@ create policy resha_project_media_select
   using (
     bucket_id = 'project-media'
     and (
-      (storage.foldername(name))[1] = auth.uid()::text
+      (storage.foldername(name))[1] = (select auth.uid())::text
       or case
            when name ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[^/]+$'
            then exists (
@@ -773,14 +842,14 @@ create policy resha_project_media_insert_own
   to authenticated
   with check (
     bucket_id = 'project-media'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(name))[1] = (select auth.uid())::text
     and case
           when name ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[^/]+$'
           then exists (
             select 1
               from public.projects p
              where p.id = ((storage.foldername(name))[2])::uuid
-               and p.user_id = auth.uid()
+               and p.user_id = (select auth.uid())
           )
           else false
         end
@@ -797,11 +866,11 @@ create policy resha_project_media_update_own
   to authenticated
   using (
     bucket_id = 'project-media'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(name))[1] = (select auth.uid())::text
   )
   with check (
     bucket_id = 'project-media'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
 drop policy if exists resha_project_media_delete_own on storage.objects;
@@ -811,7 +880,7 @@ create policy resha_project_media_delete_own
   to authenticated
   using (
     bucket_id = 'project-media'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
 comment on table public.projects is

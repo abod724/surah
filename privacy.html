@@ -202,7 +202,7 @@
 
       <div class="highlight">
         <strong>ملخص سريع:</strong>
-        تطبيق <strong>ريشة</strong> يحتوي على <strong>4 أقسام</strong>، ثلاثة منها (الصور، الفيديوهات، المحرر) تعمل بالكامل داخل جهازك <strong>دون أي تسجيل دخول ولا تجمع أي بيانات</strong>. القسم الرابع فقط (المونتاج) يتطلب إنشاء حساب لحفظ مشاريعك في حسابك.
+        تطبيق <strong>ريشة</strong> يحتوي على <strong>4 أقسام</strong>، ثلاثة منها (الصور، الفيديوهات، المحرر) تعمل بالكامل داخل جهازك <strong>دون أي تسجيل دخول ولا ترسل بياناتك إلى خوادمنا</strong>؛ والمحرر وحده قد يحفظ مسودة عملك محليًا على جهازك فقط كما هو موضح في قسم مدة الاحتفاظ. القسم الرابع فقط (المونتاج) يتطلب إنشاء حساب لحفظ مشاريعك في حسابك.
       </div>
 
       <p>
@@ -240,7 +240,7 @@
       <h3>أ) أقسام الصور والفيديوهات والمحرر:</h3>
       <div class="green-box">
         🔒 <strong>لا نجمع أي بيانات إطلاقاً.</strong><br>
-        هذه الأقسام تعمل بالكامل داخل متصفحك (جهازك)، ولا تُرسل أي صورة أو ملف أو معلومة إلى أي خادم.
+        هذه الأقسام تعمل بالكامل داخل متصفحك (جهازك)، ولا تُرسل أي صورة أو ملف أو معلومة إلى أي خادم. الاستثناء المحلي الوحيد: المحرر يحفظ مسودة تلقائية لعملك في تخزين متصفحك على جهازك فقط، ولا تغادر جهازك.
       </div>
 
       <h3>ب) قسم المونتاج (يتطلب تسجيل دخول):</h3>
@@ -258,17 +258,17 @@
       <h2>3. كيف يعمل التطبيق</h2>
 
       <h3>أقسام الصور والفيديوهات والمحرر:</h3>
-      <p>جميع العمليات تحدث <strong>محلياً في متصفحك</strong>. النصوص، الصور، والتعديلات <strong>لا تغادر جهازك إطلاقاً</strong>، ولا نحتفظ بأي شيء على خوادمنا.</p>
+      <p>جميع العمليات تحدث <strong>محلياً في متصفحك</strong>. النصوص، الصور، والتعديلات <strong>لا تغادر جهازك إطلاقاً</strong>، ولا نحتفظ بأي شيء منها على خوادمنا. مسودة المحرر التلقائية تُحفظ في التخزين المحلي لمتصفحك على جهازك فقط، مرتبطة بحساب المونتاج المسجل على نفس المتصفح إن وُجد وإلا كمجهولة، ولا تُستعاد تلقائيًا عند فتح المحرر بل بعد اختيارك الصريح، وتنتهي بعد 72 ساعة من آخر حفظ.</p>
 
       <h3>قسم المونتاج:</h3>
-      <p>عند حفظ مشروع، تُنقل بياناتك عبر اتصال <strong>HTTPS</strong> وتُحفظ في حسابك لتتمكن من العودة إليها لاحقاً من أي جهاز. مشاريعك غير المنشورة لا تظهر في المعرض العام، لكن ملفات الوسائط المرفوعة (فيديو وصوت وشعار) تُخزّن حالياً بروابط مباشرة: من يملك رابط الملف يستطيع فتحه حتى لو لم يكن المشروع منشوراً، فلا تشارك روابط ملفاتك مع من لا تريد اطلاعه عليها. نعمل على نقل الملفات إلى تخزين خاص بروابط مؤقتة.</p>
+      <p>عند حفظ مشروع، تُنقل بياناتك عبر اتصال <strong>HTTPS</strong> وتُحفظ في حسابك لتتمكن من العودة إليها لاحقاً من أي جهاز. مشاريعك غير المنشورة لا تظهر في المعرض العام، لكن ملفات الوسائط المرفوعة (صور وفيديو وصوت وشعار) تُخزّن حالياً بروابط مباشرة: من يملك رابط الملف يستطيع فتحه حتى لو لم يكن المشروع منشوراً، فلا تشارك روابط ملفاتك مع من لا تريد اطلاعه عليها. نعمل على نقل الملفات إلى تخزين خاص بروابط مؤقتة.</p>
 
       <h2>4. تخزين البيانات وحمايتها</h2>
       <ul>
         <li>نستخدم <strong>تشفير HTTPS</strong> عند نقل بياناتك.</li>
         <li>بيانات مشاريع المونتاج تُخزن على خوادم سحابية (Supabase) مع صلاحيات وصول على مستوى الحساب لبيانات المشاريع.</li>
         <li>مشاريعك غير المنشورة لا تظهر للمستخدمين الآخرين في التطبيق، لكن روابط ملفات الوسائط المرفوعة مباشرة كما هو موضح أعلاه: من يملك الرابط يفتح الملف.</li>
-        <li>نستخدم بروتوكولات مصادقة آمنة (OAuth 2.0) لتسجيل الدخول.</li>
+        <li>تسجيل الدخول يكون إما بالبريد الإلكتروني وكلمة المرور عبر خدمة المصادقة (Supabase Auth)، أو عبر مزوّدي OAuth 2.0 مثل Google وGitHub. كلمة المرور تُرسل عبر HTTPS إلى خدمة المصادقة للتحقق منها، ولا نحتفظ بها كنص صريح في تطبيقنا.</li>
       </ul>
 
       <h2>5. مشاركة البيانات</h2>
@@ -284,7 +284,8 @@
 
       <h2>7. مدة الاحتفاظ بالبيانات</h2>
       <ul>
-        <li><strong>أقسام الصور والفيديوهات والمحرر:</strong> لا يتم الاحتفاظ بأي بيانات إطلاقاً.</li>
+        <li><strong>قسما الصور والفيديوهات:</strong> لا يتم الاحتفاظ بأي بيانات إطلاقاً.</li>
+        <li><strong>مسودة المحرر المحلية:</strong> تُحفظ على جهازك فقط في التخزين المحلي للمتصفح، وتنتهي بعد <strong>72 ساعة</strong> من آخر حفظ؛ تُحذف عند فتح المحرر بعد انتهائها، ويمكنك حذفها يدويًا في أي وقت من أسفل صفحة المحرر أو من نافذة المسودة عند فتحه. على جهاز مشترك احذفها ولا تستعد مسودة ليست لك.</li>
         <li><strong>بيانات حساب المونتاج:</strong> تبقى محفوظة طالما حسابك نشط.</li>
         <li><strong>المشاريع المحفوظة:</strong> تبقى حتى تقوم بحذفها يدوياً.</li>
         <li><strong>بعد حذف الحساب:</strong> يتم حذف جميع بياناتك نهائياً خلال 30 يوماً.</li>
@@ -307,7 +308,7 @@
           <li><strong>عبر البريد الإلكتروني:</strong> أرسل رسالة إلى <a href="mailto:nibrasalsd@gmail.com?subject=طلب حذف حساب ريشة">nibrasalsd@gmail.com</a> بعنوان "طلب حذف حساب ريشة" مع ذكر البريد المسجل به، وسيتم الحذف خلال 30 يوماً كحد أقصى.</li>
           <li><strong>عبر التطبيق:</strong> افتح قسم المونتاج، احذف كل مشاريعك يدوياً، ثم أرسل طلب حذف الحساب عبر البريد.</li>
         </ol>
-        <p style="margin-top:12px;"><strong>ملاحظة:</strong> الأقسام الثلاثة الأخرى لا تحتفظ بأي بيانات، فلا يوجد ما يُحذف منها.</p>
+        <p style="margin-top:12px;"><strong>ملاحظة:</strong> قسما الصور والفيديوهات لا يحتفظان بأي بيانات. أما مسودة المحرر فهي على جهازك فقط ولا يحذفها حذف الحساب؛ احذفها يدويًا من المحرر أو اتركها تنتهي بعد 72 ساعة من آخر حفظ.</p>
         <div style="text-align:center; margin-top:14px;">
           <a href="delete-account.html" class="delete-link-btn">🗑️ صفحة حذف الحساب</a>
         </div>
@@ -322,7 +323,7 @@
       <p>جميع الأذونات اختيارية، ويمكنك رفضها.</p>
 
       <h2>11. ملفات تعريف الارتباط (Cookies)</h2>
-      <p>لا نستخدم ملفات تعريف الارتباط (Cookies) للتتبع أو الإعلانات. نستخدم فقط <strong>التخزين المحلي (LocalStorage)</strong> في متصفحك لحفظ جلستك وإعداداتك المؤقتة في قسم المونتاج. هذه البيانات تبقى على جهازك فقط ولا تُرسل لأي طرف ثالث.</p>
+      <p>لا نستخدم ملفات تعريف الارتباط (Cookies) للتتبع أو الإعلانات. نستخدم فقط <strong>التخزين المحلي (LocalStorage)</strong> في متصفحك لحفظ جلستك وإعداداتك المؤقتة في قسم المونتاج، ومسودة المحرر المحلية المؤقتة (حتى 72 ساعة من آخر حفظ) على جهازك. هذه البيانات تبقى على جهازك فقط ولا تُرسل لأي طرف ثالث.</p>
 
       <h2>12. الإعلانات</h2>
       <p>التطبيق لا يحتوي على أي إعلانات، ولا نشارك بياناتك مع أي شبكات إعلانية.</p>
@@ -361,7 +362,7 @@
 
       <div class="highlight">
         <strong>Quick Summary:</strong>
-        <strong>Resha</strong> contains <strong>4 sections</strong>, three of which (Images, Videos, Editor) run entirely on your device <strong>without any login and collect zero data</strong>. Only the fourth section (Montage) requires an account to save your projects in your account.
+        <strong>Resha</strong> contains <strong>4 sections</strong>, three of which (Images, Videos, Editor) run entirely on your device <strong>without any login and send none of your data to our servers</strong>; only the Editor may save a draft of your work locally on your device, as explained in the retention section. Only the fourth section (Montage) requires an account to save your projects in your account.
       </div>
 
       <p>
@@ -399,7 +400,7 @@
       <h3>A) Images, Videos, and Editor Sections:</h3>
       <div class="green-box">
         🔒 <strong>We collect absolutely no data.</strong><br>
-        These sections run entirely in your browser (your device). No image, file, or information is sent to any server.
+        These sections run entirely in your browser (your device). No image, file, or information is sent to any server. The only local exception: the Editor saves an automatic draft of your work in your browser storage on your device only, and it never leaves your device.
       </div>
 
       <h3>B) Montage Section (Login Required):</h3>
@@ -417,17 +418,17 @@
       <h2>3. How the App Works</h2>
 
       <h3>Images, Videos, and Editor Sections:</h3>
-      <p>All operations happen <strong>locally in your browser</strong>. Text, images, and edits <strong>never leave your device</strong>, and we retain nothing on our servers.</p>
+      <p>All operations happen <strong>locally in your browser</strong>. Text, images, and edits <strong>never leave your device</strong>, and we retain none of them on our servers. The Editor's automatic draft is stored in your browser's local storage on your device only, tied to the Montage account signed in on the same browser if any and otherwise anonymous; it is never restored automatically when you open the Editor, only after your explicit choice, and it expires 72 hours after it was last saved.</p>
 
       <h3>Montage Section:</h3>
-      <p>When you save a project, your data is transferred over an <strong>HTTPS</strong> connection and saved in your account so you can return to it later from any device. Your unpublished projects do not appear in the public gallery, but uploaded media files (video, audio, and watermark/logo) are currently stored with direct links: anyone who has a file's link can open it even if the project is not published, so do not share your file links with anyone you do not want to view them. We are working on moving files to private storage with temporary links.</p>
+      <p>When you save a project, your data is transferred over an <strong>HTTPS</strong> connection and saved in your account so you can return to it later from any device. Your unpublished projects do not appear in the public gallery, but uploaded media files (images, video, audio, and watermark/logo) are currently stored with direct links: anyone who has a file's link can open it even if the project is not published, so do not share your file links with anyone you do not want to view them. We are working on moving files to private storage with temporary links.</p>
 
       <h2>4. Data Storage and Security</h2>
       <ul>
         <li>We use <strong>HTTPS encryption</strong> when transferring your data.</li>
         <li>Montage project data is stored on cloud servers (Supabase) with account-level access permissions for project data.</li>
         <li>Your unpublished projects do not appear to other users in the app, but uploaded media file links are direct, as explained above: anyone who has the link can open the file.</li>
-        <li>We use secure authentication protocols (OAuth 2.0) for login.</li>
+        <li>You can sign in either with email and password through the authentication service (Supabase Auth), or through OAuth 2.0 providers such as Google and GitHub. Your password is sent over HTTPS to the authentication service for verification, and we do not retain it as plain text in our app.</li>
       </ul>
 
       <h2>5. Data Sharing</h2>
@@ -443,7 +444,8 @@
 
       <h2>7. Data Retention Period</h2>
       <ul>
-        <li><strong>Images, Videos, and Editor Sections:</strong> No data is retained at all.</li>
+        <li><strong>Images and Videos Sections:</strong> No data is retained at all.</li>
+        <li><strong>Local Editor Draft:</strong> Stored only on your device in your browser's local storage and expires <strong>72 hours</strong> after it was last saved; it is deleted when you next open the Editor after expiry, and you can delete it manually at any time from the bottom of the Editor page or from the draft dialog when opening it. On a shared device, delete it and do not restore a draft that is not yours.</li>
         <li><strong>Montage Account Data:</strong> Retained as long as your account is active.</li>
         <li><strong>Saved Projects:</strong> Retained until you manually delete them.</li>
         <li><strong>After Account Deletion:</strong> All your data is permanently deleted within 30 days.</li>
@@ -466,7 +468,7 @@
           <li><strong>By Email:</strong> Send a message to <a href="mailto:nibrasalsd@gmail.com?subject=Delete my Resha account">nibrasalsd@gmail.com</a> with the subject "Delete my Resha account" including your registered email, and your data will be deleted within 30 days maximum.</li>
           <li><strong>Through the App:</strong> Open the Montage section, delete all your projects manually, then send a deletion request via email.</li>
         </ol>
-        <p style="margin-top:12px;"><strong>Note:</strong> The other three sections do not retain any data, so there is nothing to delete from them.</p>
+        <p style="margin-top:12px;"><strong>Note:</strong> The Images and Videos sections retain no data. The Editor draft lives only on your device and is not deleted by account deletion; delete it manually in the Editor or let it expire 72 hours after it was last saved.</p>
         <div style="text-align:center; margin-top:14px;">
           <a href="delete-account.html" class="delete-link-btn">🗑️ Delete Account Page</a>
         </div>
@@ -481,7 +483,7 @@
       <p>All permissions are optional and can be denied.</p>
 
       <h2>11. Cookies</h2>
-      <p>We do not use cookies for tracking or advertising. We only use <strong>LocalStorage</strong> in your browser to save your session and temporary settings in the Montage section. This data stays on your device only and is not sent to any third party.</p>
+      <p>We do not use cookies for tracking or advertising. We only use <strong>LocalStorage</strong> in your browser to save your session and temporary settings in the Montage section, and the Editor's temporary local draft (up to 72 hours after it was last saved) on your device. This data stays on your device only and is not sent to any third party.</p>
 
       <h2>12. Advertising</h2>
       <p>The app contains no advertisements, and we do not share your data with any advertising networks.</p>

@@ -79,6 +79,7 @@
   <div class="card hidden" id="loginCard">
     <h2>الخطوة 1: سجّل دخولك</h2>
     <p>لحذف حسابك، يجب أولاً تسجيل الدخول للتأكد من هويتك.</p>
+    <div class="info-box hidden" id="loginNotice" role="status"></div>
     <div class="auth-buttons">
       <button class="btn btn-google" onclick="loginWithGoogle()">
         <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/><path fill="#FF3D00" d="m6.306 14.691 6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"/><path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/><path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/></svg>
@@ -108,6 +109,35 @@
     <div class="user-card">
       <div class="label">الحساب المسجل:</div>
       <div class="value" id="userEmail">—</div>
+    </div>
+
+    <div class="info-box" id="sessionWarning">
+      ⚠️ أنت مسجل الدخول الآن على هذا الجهاز والمتصفح. إذا غادرت هذه الصفحة دون حذف الحساب أو تسجيل الخروج، ستبقى جلستك مسجلة — وهذا مهم خصوصًا على جهاز مشترك.
+      <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="btn btn-primary" id="switchAccountBtn" onclick="switchAccount()">تبديل الحساب</button>
+        <button type="button" class="btn btn-google" id="logoutBtn" onclick="logoutWithoutDeleting()">تسجيل الخروج دون حذف</button>
+      </div>
+      <p style="font-size:13px;margin:10px 0 0;">تسجيل الخروج هنا يُنهي جلسة ريشة على هذا المتصفح أيضًا، ولا يحذف أي بيانات.</p>
+    </div>
+
+    <div id="reauthSection">
+      <h2>إعادة تأكيد هويتك قبل الحذف</h2>
+      <p id="reauthText">لحمايتك، أكّد هويتك من جديد قبل تفعيل زر الحذف، حتى لو كانت جلستك قائمة.</p>
+      <form class="email-form hidden" id="reauthPasswordForm" onsubmit="return reauthWithPassword(event)" novalidate>
+        <label for="reauthPassword">كلمة مرور الحساب الحالي</label>
+        <input type="password" id="reauthPassword" name="reauth-password" autocomplete="current-password" dir="ltr" required>
+        <div class="form-error hidden" id="reauthError" role="alert"></div>
+        <button type="submit" class="btn btn-primary" id="reauthPasswordBtn">تأكيد كلمة المرور</button>
+      </form>
+      <div class="auth-buttons hidden" id="reauthOAuthButtons">
+        <button type="button" class="btn btn-google hidden" id="reauthGoogleBtn" onclick="reauthWithOAuth('google')">إعادة تسجيل الدخول عبر Google</button>
+        <button type="button" class="btn btn-github hidden" id="reauthGitHubBtn" onclick="reauthWithOAuth('github')">إعادة تسجيل الدخول عبر GitHub</button>
+      </div>
+      <div class="form-error hidden" id="reauthOAuthError" role="alert"></div>
+    </div>
+    <div class="success-box hidden" id="reauthDone">
+      <h3>✅ تم تأكيد هويتك</h3>
+      <p>يمكنك الآن تأكيد الحذف أدناه. هذا التأكيد صالح لمدة 10 دقائق.</p>
     </div>
 
     <div class="danger">
@@ -155,6 +185,7 @@
     <h2 style="color:#dc2626;border-color:#dc2626;">⚠️ حدث خطأ</h2>
     <p id="errorMsg" style="color:#7f1d1d;"></p>
     <p>يمكنك المحاولة مرة أخرى، أو التواصل معنا عبر:</p>
+    <p style="text-align:center;"><button type="button" class="btn btn-primary" onclick="retryDeletePage()">العودة لمحاولة الحذف</button></p>
     <p>📧 <a href="mailto:nibrasalsd@gmail.com">nibrasalsd@gmail.com</a> | 📱 <a href="tel:0569361182">0569361182</a></p>
   </div>
 
@@ -187,6 +218,12 @@ const SUPABASE_KEY='sb_publishable_YQhUQbXOqkk5CDmhmOB5TQ_hpy-bisu';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 let currentUser = null;
+let reauthenticatedAt = 0; // وقت آخر إعادة مصادقة ناجحة في هذه الصفحة
+let deleting = false;
+let suppressLeaveWarning = false;
+let intentionalSignOut = false;
+const REAUTH_VALID_MS = 10 * 60 * 1000;
+const OAUTH_INTENT_KEY = 'resha-delete-oauth-intent-v1';
 
 // تبديل الشاشات
 function showScreen(id) {
@@ -201,30 +238,14 @@ function showError(msg) {
   showScreen('errorCard');
 }
 
-// تسجيل الدخول
-async function loginWithGoogle() {
-  const { error } = await sb.auth.signInWithOAuth({
-    provider: 'google',
-    options: { 
-      redirectTo: window.location.href,
-      scopes: 'email profile openid'
-    }
-  });
-  if (error) alert('خطأ: ' + error.message);
+function showLoginNotice(msg) {
+  const el = document.getElementById('loginNotice');
+  if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
 }
 
-async function loginWithGitHub() {
-  const { error } = await sb.auth.signInWithOAuth({
-    provider: 'github',
-    options: { redirectTo: window.location.href }
-  });
-  if (error) alert('خطأ: ' + error.message);
-}
-
-// تسجيل دخول مستخدمي البريد/كلمة المرور في الصفحة نفسها، ثم
-// الانتقال لمسار تأكيد الحذف القائم. كلمة المرور لا تُحفظ ولا
-// تُسجَّل، ويُمسح حقلها فور انتهاء محاولة الدخول.
-function emailLoginErrorMessage(error) {
+function arabicAuthError(error, fallback) {
   const msg = ((error && error.message) || '').toLowerCase();
   if (msg.includes('invalid login credentials') || msg.includes('invalid credentials')) {
     return 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تحقق منهما وحاول مرة أخرى.';
@@ -233,12 +254,218 @@ function emailLoginErrorMessage(error) {
     return 'لم يتم تأكيد بريدك الإلكتروني بعد. أكّد حسابك من رسالة التأكيد أولًا، ثم حاول مرة أخرى.';
   }
   if (msg.includes('rate limit') || msg.includes('too many')) {
-    return 'محاولات دخول كثيرة. انتظر قليلًا ثم حاول مرة أخرى.';
+    return 'محاولات كثيرة في وقت قصير. انتظر قليلًا ثم حاول مرة أخرى.';
   }
   if (msg.includes('failed to fetch') || msg.includes('network')) {
     return 'تعذّر الاتصال بخدمة تسجيل الدخول. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.';
   }
-  return 'تعذّر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى، أو تواصل معنا عبر nibrasalsd@gmail.com.';
+  if (msg.includes('provider') && (msg.includes('not enabled') || msg.includes('disabled'))) {
+    return 'طريقة تسجيل الدخول هذه غير مفعّلة حاليًا. جرّب طريقة أخرى أو تواصل معنا عبر nibrasalsd@gmail.com.';
+  }
+  return fallback || 'تعذّر إتمام العملية. حاول مرة أخرى، أو تواصل معنا عبر nibrasalsd@gmail.com.';
+}
+
+function userProviders(user) {
+  const providers = new Set();
+  if (user && Array.isArray(user.identities)) {
+    user.identities.forEach(i => { if (i && i.provider) providers.add(i.provider); });
+  }
+  const meta = (user && user.app_metadata) || {};
+  if (Array.isArray(meta.providers)) meta.providers.forEach(p => providers.add(p));
+  if (meta.provider) providers.add(meta.provider);
+  return providers;
+}
+
+function reauthIsFresh() {
+  return reauthenticatedAt > 0 && (Date.now() - reauthenticatedAt) < REAUTH_VALID_MS;
+}
+
+function updateDeleteAvailability() {
+  const checked = document.getElementById('confirmCheck').checked;
+  document.getElementById('deleteBtn').disabled = !(checked && reauthIsFresh() && currentUser && !deleting);
+}
+
+// عرض وسيلة إعادة المصادقة المناسبة لحساب المستخدم الحالي:
+// كلمة مرور إن كان لديه هوية بريد، وإعادة دخول OAuth إن كان لديه مزوّد.
+function renderReauthSection() {
+  const providers = userProviders(currentUser);
+  const fresh = reauthIsFresh();
+  document.getElementById('reauthSection').classList.toggle('hidden', fresh);
+  document.getElementById('reauthDone').classList.toggle('hidden', !fresh);
+  document.getElementById('reauthPasswordForm').classList.toggle('hidden', !providers.has('email'));
+  const hasOAuth = providers.has('google') || providers.has('github');
+  document.getElementById('reauthOAuthButtons').classList.toggle('hidden', !hasOAuth);
+  document.getElementById('reauthGoogleBtn').classList.toggle('hidden', !providers.has('google'));
+  document.getElementById('reauthGitHubBtn').classList.toggle('hidden', !providers.has('github'));
+  if (!providers.has('email') && !hasOAuth) {
+    document.getElementById('reauthText').textContent =
+      'تعذّر تحديد طريقة إعادة تأكيد هويتك لهذا الحساب. سجّل الخروج ثم سجّل الدخول من جديد في هذه الصفحة، أو تواصل معنا عبر nibrasalsd@gmail.com.';
+  }
+  updateDeleteAvailability();
+}
+
+function enterDeleteScreen(user, notice) {
+  intentionalSignOut = false;
+  currentUser = user;
+  document.getElementById('userEmail').textContent = user.email || 'حساب دون بريد ظاهر';
+  document.getElementById('confirmCheck').checked = false;
+  showScreen('deleteCard');
+  renderReauthSection();
+  showResumeNotice(loadDeleteState(user.id));
+  if (notice) {
+    const warn = document.getElementById('sessionWarning');
+    warn.firstChild.textContent = '⚠️ ' + notice + ' ';
+  }
+}
+
+function resetToLogin(notice) {
+  intentionalSignOut = false;
+  currentUser = null;
+  reauthenticatedAt = 0;
+  document.getElementById('confirmCheck').checked = false;
+  document.getElementById('loginPassword').value = '';
+  document.getElementById('reauthPassword').value = '';
+  showLoginNotice(notice || '');
+  showScreen('loginCard');
+  updateDeleteAvailability();
+}
+
+// تسجيل خروج محلي من هذا المتصفح فقط (لا يُنهي جلسات أجهزة أخرى).
+async function signOutLocal() {
+  intentionalSignOut = true;
+  let result = await sb.auth.signOut({ scope: 'local' });
+  if (result && result.error) {
+    console.error('Local sign out error:', result.error.message);
+    result = await sb.auth.signOut();
+  }
+  if (result && result.error) throw result.error;
+}
+
+async function logoutWithoutDeleting() {
+  if (!confirm('تسجيل الخروج من هذا الجهاز دون حذف الحساب؟ ستُنهى جلسة ريشة على هذا المتصفح أيضًا، ولن تُحذف أي بيانات.')) return;
+  try {
+    await signOutLocal();
+    resetToLogin('تم تسجيل خروجك من هذا الجهاز دون حذف أي بيانات. يمكنك تسجيل الدخول بحساب آخر أو إغلاق الصفحة بأمان.');
+  } catch (e) {
+    intentionalSignOut = false;
+    console.error('Logout error:', e && e.message);
+    alert(arabicAuthError(e, 'تعذّر تسجيل الخروج. حاول مرة أخرى، ولا تترك الجهاز قبل التأكد من خروجك إن كان مشتركًا.'));
+  }
+}
+
+// تبديل الحساب: خروج صريح أولًا ثم إظهار نموذج الدخول، فلا تبقى
+// جلسة الحساب السابق مخفية خلف النموذج.
+async function switchAccount() {
+  if (!confirm('تبديل الحساب؟ سيتم تسجيل خروج الحساب الحالي من هذا المتصفح أولًا، ثم يمكنك تسجيل الدخول بحساب آخر. لن يُحذف أي حساب بهذا الإجراء.')) return;
+  try {
+    await signOutLocal();
+    resetToLogin('تم تسجيل خروج الحساب السابق من هذا الجهاز. سجّل الدخول الآن بالحساب الذي تريد حذفه.');
+    document.getElementById('loginEmail').focus();
+  } catch (e) {
+    intentionalSignOut = false;
+    console.error('Switch account error:', e && e.message);
+    alert(arabicAuthError(e, 'تعذّر تسجيل خروج الحساب الحالي، فلم نعرض نموذج دخول حساب آخر. حاول مرة أخرى.'));
+  }
+}
+
+// نية دخول OAuth من هذه الصفحة: تُستخدم عند العودة للتحقق أن
+// الدخول حدث فعلًا الآن وللحساب المتوقع، فلا تُحتسب جلسة قديمة
+// قائمة إعادةَ مصادقة.
+function rememberOAuthIntent(purpose, provider, expectedUserId) {
+  try {
+    sessionStorage.setItem(OAUTH_INTENT_KEY, JSON.stringify({
+      purpose, provider, expectedUserId: expectedUserId || null, at: Date.now()
+    }));
+  } catch (e) {}
+}
+function takeOAuthIntent() {
+  try {
+    const raw = sessionStorage.getItem(OAUTH_INTENT_KEY);
+    sessionStorage.removeItem(OAUTH_INTENT_KEY);
+    if (!raw) return null;
+    const intent = JSON.parse(raw);
+    if (!intent || typeof intent.at !== 'number' || Date.now() - intent.at > 15 * 60 * 1000) return null;
+    return intent;
+  } catch (e) { return null; }
+}
+
+async function startOAuth(provider, purpose, expectedUserId) {
+  rememberOAuthIntent(purpose, provider, expectedUserId);
+  suppressLeaveWarning = true;
+  const options = { redirectTo: window.location.href.split('#')[0] };
+  if (provider === 'google') {
+    options.scopes = 'email profile openid';
+    // طلب اختيار الحساب/إعادة التأكيد بدل الدخول الصامت إن أمكن.
+    options.queryParams = { prompt: 'select_account' };
+  }
+  const { error } = await sb.auth.signInWithOAuth({ provider, options });
+  if (error) {
+    suppressLeaveWarning = false;
+    console.error('OAuth error:', error.message);
+    alert(arabicAuthError(error, 'تعذّر بدء تسجيل الدخول. حاول مرة أخرى.'));
+  }
+}
+
+function loginWithGoogle() { return startOAuth('google', 'login', null); }
+function loginWithGitHub() { return startOAuth('github', 'login', null); }
+
+// إعادة مصادقة حساب OAuth بإعادة تسجيل الدخول عبر مزوّده، مع
+// التحقق عند العودة أنه الحساب نفسه.
+function reauthWithOAuth(provider) {
+  if (!currentUser) return;
+  return startOAuth(provider, 'reauth', currentUser.id);
+}
+
+// إعادة مصادقة حساب البريد بكلمة مرور الحساب الحالي نفسه.
+async function reauthWithPassword(event) {
+  if (event) event.preventDefault();
+  if (!currentUser || !currentUser.email) return false;
+  const passwordInput = document.getElementById('reauthPassword');
+  const btn = document.getElementById('reauthPasswordBtn');
+  const errorBox = document.getElementById('reauthError');
+  const showFormError = (msg) => { errorBox.textContent = msg; errorBox.classList.remove('hidden'); };
+  errorBox.textContent = '';
+  errorBox.classList.add('hidden');
+  let password = passwordInput.value;
+  if (!password) {
+    showFormError('أدخل كلمة مرور الحساب الحالي لتأكيد هويتك.');
+    passwordInput.focus();
+    return false;
+  }
+  btn.disabled = true;
+  passwordInput.disabled = true;
+  btn.innerHTML = 'جاري تأكيد هويتك... <span class="spinner"></span>';
+  try {
+    const { data, error } = await sb.auth.signInWithPassword({ email: currentUser.email, password });
+    if (error) { showFormError(arabicAuthError(error, 'تعذّر تأكيد هويتك. تحقق من كلمة المرور وحاول مرة أخرى.')); return false; }
+    if (!data || !data.user || data.user.id !== currentUser.id) {
+      // لا يجب أن يحدث لأن البريد ثابت، لكن إن حدث لا نكمل بجلسة غريبة.
+      try { await signOutLocal(); } catch (e) {}
+      resetToLogin('تغيّر الحساب أثناء تأكيد الهوية، فتم تسجيل الخروج من هذا الجهاز حمايةً لك. سجّل الدخول بالحساب الصحيح وحاول مرة أخرى.');
+      return false;
+    }
+    currentUser = data.user;
+    reauthenticatedAt = Date.now();
+    renderReauthSection();
+    return false;
+  } catch (e) {
+    console.error('Reauth error:', e && e.message);
+    showFormError(arabicAuthError(e, 'تعذّر تأكيد هويتك. حاول مرة أخرى.'));
+    return false;
+  } finally {
+    password = '';
+    passwordInput.value = '';
+    btn.disabled = false;
+    passwordInput.disabled = false;
+    btn.textContent = 'تأكيد كلمة المرور';
+  }
+}
+
+// تسجيل دخول مستخدمي البريد/كلمة المرور في الصفحة نفسها. هذا
+// الدخول الطازج يُحتسب إعادة مصادقة. كلمة المرور لا تُحفظ ولا
+// تُسجَّل، ويُمسح حقلها فور انتهاء محاولة الدخول.
+function emailLoginErrorMessage(error) {
+  return arabicAuthError(error, 'تعذّر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى، أو تواصل معنا عبر nibrasalsd@gmail.com.');
 }
 async function loginWithEmail(event) {
   if (event) event.preventDefault();
@@ -282,10 +509,9 @@ async function loginWithEmail(event) {
       showFormError('لم تكتمل جلسة تسجيل الدخول. أكّد بريدك الإلكتروني إن طُلب منك، ثم حاول مرة أخرى.');
       return false;
     }
-    currentUser = data.user;
-    document.getElementById('userEmail').textContent = currentUser.email || email;
-    showScreen('deleteCard');
-    showResumeNotice(loadDeleteState(currentUser.id));
+    reauthenticatedAt = Date.now(); // دخول طازج بكلمة المرور في هذه الصفحة
+    enterDeleteScreen(data.user,
+      'سجّلت دخولك الآن على هذا الجهاز. إذا غادرت دون حذف أو تسجيل خروج، ستبقى جلستك مسجلة — وهذا مهم خصوصًا على جهاز مشترك.');
     return false;
   } catch (e) {
     console.error('Email login error:', e && e.message ? e.message : 'unknown');
@@ -302,35 +528,86 @@ async function loginWithEmail(event) {
   }
 }
 
-// فحص حالة الدخول
+// فحص حالة الدخول عند الفتح/العودة من OAuth.
 async function init() {
   try {
-    if (window.location.hash && window.location.hash.includes('access_token')) {
+    const hash = window.location.hash || '';
+    if (hash.includes('error')) {
+      takeOAuthIntent();
+      history.replaceState(null, '', window.location.pathname);
+      resetToLogin('تعذّر إتمام تسجيل الدخول أو أُلغي. حاول مرة أخرى، أو استخدم طريقة دخول أخرى.');
+      return;
+    }
+    if (hash.includes('access_token') || window.location.search.includes('code=')) {
       await new Promise(r => setTimeout(r, 800));
     }
-    const { data: { session } } = await sb.auth.getSession();
-    
+    const { data: { session }, error } = await sb.auth.getSession();
+    if (error) throw error;
+
     if (session && session.user) {
-      currentUser = session.user;
-      document.getElementById('userEmail').textContent = currentUser.email || '—';
-      showScreen('deleteCard');
-      showResumeNotice(loadDeleteState(currentUser.id));
-      if (window.location.hash) {
+      const intent = takeOAuthIntent();
+      const lastSignIn = session.user.last_sign_in_at ? Date.parse(session.user.last_sign_in_at) : NaN;
+      const freshOAuthLogin = intent && isFinite(lastSignIn) && lastSignIn >= intent.at - 60000;
+      if (intent && intent.purpose === 'reauth' && intent.expectedUserId &&
+          session.user.id !== intent.expectedUserId) {
+        // أعاد الدخول بحساب مختلف: لا نكمل به ولا نتركه مسجلًا.
+        try { await signOutLocal(); } catch (e) {}
+        history.replaceState(null, '', window.location.pathname);
+        resetToLogin('سجّلت الدخول بحساب مختلف عن الحساب الذي كنت تؤكد هويته، فتم تسجيل خروج ذلك الحساب من هذا الجهاز. سجّل الدخول بالحساب الصحيح الذي تريد حذفه.');
+        return;
+      }
+      reauthenticatedAt = freshOAuthLogin ? Date.now() : 0;
+      enterDeleteScreen(session.user, freshOAuthLogin
+        ? 'سجّلت دخولك الآن على هذا الجهاز. إذا غادرت دون حذف أو تسجيل خروج، ستبقى جلستك مسجلة — وهذا مهم خصوصًا على جهاز مشترك.'
+        : 'وجدنا جلسة قائمة لهذا الحساب على هذا الجهاز. إن لم يكن حسابك، استخدم «تبديل الحساب». وإذا غادرت دون حذف أو تسجيل خروج، ستبقى الجلسة مسجلة — وهذا مهم خصوصًا على جهاز مشترك.');
+      if (window.location.hash || window.location.search) {
         setTimeout(() => history.replaceState(null, '', window.location.pathname), 500);
       }
     } else {
+      takeOAuthIntent();
       showScreen('loginCard');
     }
   } catch (e) {
-    console.error('Init error:', e);
-    showScreen('loginCard');
+    console.error('Init error:', e && e.message);
+    resetToLogin('تعذّر التحقق من حالة تسجيل الدخول. يمكنك تسجيل الدخول من جديد أدناه، أو إعادة تحميل الصفحة.');
   }
 }
 
 function toggleDeleteBtn() {
-  const checked = document.getElementById('confirmCheck').checked;
-  document.getElementById('deleteBtn').disabled = !checked;
+  updateDeleteAvailability();
 }
+
+// انتهاء صلاحية إعادة المصادقة أثناء بقاء الصفحة مفتوحة.
+setInterval(() => {
+  if (currentUser && reauthenticatedAt > 0 && !reauthIsFresh()) {
+    reauthenticatedAt = 0;
+    document.getElementById('confirmCheck').checked = false;
+    renderReauthSection();
+    const el = document.getElementById('reauthText');
+    el.textContent = 'انتهت صلاحية تأكيد هويتك (10 دقائق). أكّد هويتك من جديد قبل الحذف.';
+  }
+}, 15000);
+
+// تبدّل الجلسة في تبويب آخر أثناء فتح الصفحة: لا نكمل بحساب قديم.
+sb.auth.onAuthStateChange((event, session) => {
+  if (deleting) return;
+  if (event === 'SIGNED_OUT' && currentUser && !intentionalSignOut) {
+    resetToLogin('تم تسجيل الخروج من هذا الجهاز. سجّل الدخول بالحساب الذي تريد حذفه إن أردت المتابعة.');
+  } else if (session && session.user && currentUser && session.user.id !== currentUser.id) {
+    reauthenticatedAt = 0;
+    enterDeleteScreen(session.user,
+      'تبدّل الحساب المسجل على هذا الجهاز. تحقق أن هذا هو الحساب الذي تريد حذفه، وأكّد هويتك من جديد قبل أي حذف.');
+  }
+});
+
+// مغادرة الصفحة بجلسة قائمة دون حذف/خروج: تنبيه المتصفح العام،
+// إضافة إلى التنبيه الظاهر وزر الخروج في الصفحة نفسها.
+window.addEventListener('beforeunload', (e) => {
+  if (currentUser && !deleting && !suppressLeaveWarning) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 // الحذف الفعلي: كل خطوة تُتحقق فعليًا، وأي فشل يوقف العملية
 // قبل حذف الحساب نفسه، مع رسالة واضحة وإمكان إعادة المحاولة.
@@ -351,12 +628,17 @@ function collectOwnStoragePaths(projects,ownerId){
     const data=proj&&proj.data;
     if(!data||typeof data!=='object')return;
     const sp=data.storagePaths||{};
-    ['audio','video'].forEach((k)=>Object.values(sp[k]||{}).forEach(add));
-    add(sp.watermark);
+    const addAny=(v)=>{
+      if(typeof v==='string')add(v);
+      else if(Array.isArray(v))v.forEach(addAny);
+      else if(v&&typeof v==='object')Object.values(v).forEach(addAny);
+    };
+    ['audio','video','image'].forEach((k)=>addAny(sp[k]));
+    addAny(sp.watermark);
     Object.values(data.audioUrls||{}).forEach(addUrl);
     Object.values(data.videoUrls||{}).forEach(addUrl);
-    if(data.watermark)addUrl(data.watermark.imageUrl);
-    (Array.isArray(data.images)?data.images:[]).forEach((im)=>{if(im)addUrl(im.src);});
+    if(data.watermark){addUrl(data.watermark.imageUrl);add(data.watermark.storagePath);}
+    (Array.isArray(data.images)?data.images:[]).forEach((im)=>{if(im){addUrl(im.src);add(im.storagePath);}});
   });
   return Array.from(found);
 }
@@ -365,11 +647,11 @@ async function listAllOwnFiles(ownerId){
   // مع التحقق من أخطاء كل استدعاء بدل تجاهلها.
   const paths=[];
   const { data: entries, error } = await sb.storage.from('audio').list(ownerId,{limit:1000});
-  if(error)throw new Error('تعذّر جرد ملفاتك في التخزين: '+error.message);
+  if(error){console.error('Storage list error:',error.message);throw new Error('تعذّر جرد ملفاتك في التخزين. تحقق من اتصالك وحاول مرة أخرى.');}
   for(const entry of (entries||[])){
     if(entry.id===null){
       const { data: inner, error: innerErr } = await sb.storage.from('audio').list(ownerId+'/'+entry.name,{limit:1000});
-      if(innerErr)throw new Error('تعذّر جرد مجلد ملفاتك: '+innerErr.message);
+      if(innerErr){console.error('Storage list error:',innerErr.message);throw new Error('تعذّر جرد مجلد ملفاتك في التخزين. تحقق من اتصالك وحاول مرة أخرى.');}
       (inner||[]).forEach((f)=>{if(f.id!==null)paths.push(ownerId+'/'+entry.name+'/'+f.name);});
     } else {
       paths.push(ownerId+'/'+entry.name);
@@ -400,25 +682,62 @@ function showResumeNotice(st){
   el.classList.remove('hidden');
   document.getElementById('deleteBtn').innerHTML='🗑️ استئناف حذف حسابي نهائياً';
 }
+function retryDeletePage() {
+  suppressLeaveWarning = true;
+  window.location.reload();
+}
+
 async function deleteMyAccount() {
   if (!currentUser) {
     showError('يجب تسجيل الدخول أولاً.');
     return;
   }
   if (!document.getElementById('confirmCheck').checked) return;
+  if (!reauthIsFresh()) {
+    reauthenticatedAt = 0;
+    document.getElementById('confirmCheck').checked = false;
+    renderReauthSection();
+    document.getElementById('reauthText').textContent =
+      'انتهت صلاحية تأكيد هويتك أو لم تؤكدها بعد. أكّد هويتك من جديد قبل الحذف.';
+    document.getElementById('reauthSection').scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
+  // الجلسة الفعلية الآن يجب أن تكون للحساب المعروض نفسه؛ تبديل
+  // في تبويب آخر لا يجعل الحذف يطال حسابًا غير المعروض.
+  try {
+    const { data: { session }, error: sessionErr } = await sb.auth.getSession();
+    if (sessionErr || !session || !session.user || session.user.id !== currentUser.id) {
+      if (sessionErr) console.error('Session check error:', sessionErr.message);
+      reauthenticatedAt = 0;
+      if (session && session.user) {
+        enterDeleteScreen(session.user,
+          'تبدّل الحساب المسجل على هذا الجهاز قبل بدء الحذف، فلم نبدأ أي حذف. تحقق من الحساب المعروض وأكّد هويتك من جديد.');
+      } else {
+        resetToLogin('انتهت جلستك قبل بدء الحذف، فلم نبدأ أي حذف. سجّل الدخول من جديد إن أردت المتابعة.');
+      }
+      return;
+    }
+  } catch (e) {
+    console.error('Session check error:', e && e.message);
+    showError('تعذّر التحقق من جلستك قبل الحذف، فلم نبدأ أي حذف. تحقق من اتصالك وحاول مرة أخرى.');
+    return;
+  }
 
+  deleting = true;
+  updateDeleteAvailability();
   const btn = document.getElementById('deleteBtn');
   btn.disabled = true;
   const fail=(msg)=>{
-    btn.disabled=false;
+    deleting = false;
     btn.innerHTML='🗑️ استئناف حذف حسابي نهائياً';
+    updateDeleteAvailability();
     showError(msg+' لم يُحذف حسابك، وحالة العملية محفوظة على هذا الجهاز لاستئنافها عند إعادة المحاولة. إن تكرر الخطأ تواصل مع الدعم.');
   };
   try {
     // 1) اجمع مسارات ملفات مشاريعك قبل أي حذف.
     btn.innerHTML = 'جاري جرد مشاريعك وملفاتك... <span class="spinner"></span>';
     const { data: projects, error: listErr } = await sb.from('projects').select('id,data').eq('user_id', currentUser.id);
-    if(listErr)return fail('تعذّر قراءة مشاريعك: '+listErr.message);
+    if(listErr){console.error('Projects read error:',listErr.message);return fail('تعذّر قراءة مشاريعك. تحقق من اتصالك وحاول مرة أخرى.');}
     const referenced=collectOwnStoragePaths(projects,currentUser.id);
     const listed=await listAllOwnFiles(currentUser.id);
     // ادمج مسارات محاولة سابقة لم تكتمل حتى لا تضيع ملفات
@@ -441,7 +760,7 @@ async function deleteMyAccount() {
         const removedNames=new Set((removed||[]).map((f)=>f.name));
         remaining=remaining.filter((x)=>!removedNames.has(x));
         state.paths=remaining.slice();saveDeleteState(state);
-        if(rmErr)return fail('تعذّر حذف ملفاتك من التخزين: '+rmErr.message+' (متبقٍ مسجل: '+remaining.length+')');
+        if(rmErr){console.error('Storage remove error:',rmErr.message);return fail('تعذّر حذف ملفاتك من التخزين (متبقٍ مسجل: '+remaining.length+'). تحقق من اتصالك وحاول مرة أخرى.');}
       }
       if(remaining.length){
         return fail('حُذف '+(allPaths.length-remaining.length)+' من '+allPaths.length+' ملف فقط من التخزين، والمتبقي مسجل لاستئناف حذفه.');
@@ -453,26 +772,32 @@ async function deleteMyAccount() {
     // 3) احذف المشاريع وتحقق أنه لم يبقَ أي مشروع.
     btn.innerHTML = 'جاري حذف المشاريع... <span class="spinner"></span>';
     const { error: projErr } = await sb.from('projects').delete().eq('user_id', currentUser.id);
-    if(projErr)return fail('تعذّر حذف مشاريعك: '+projErr.message);
+    if(projErr){console.error('Projects delete error:',projErr.message);return fail('تعذّر حذف مشاريعك. تحقق من اتصالك وحاول مرة أخرى.');}
     const { data: remaining, error: verifyErr } = await sb.from('projects').select('id').eq('user_id', currentUser.id).limit(1);
-    if(verifyErr)return fail('تعذّر التحقق من حذف مشاريعك: '+verifyErr.message);
+    if(verifyErr){console.error('Projects verify error:',verifyErr.message);return fail('تعذّر التحقق من حذف مشاريعك. تحقق من اتصالك وحاول مرة أخرى.');}
     if(remaining&&remaining.length)return fail('ما زالت هناك مشاريع مرتبطة بحسابك لم تُحذف.');
     state.stage='account';saveDeleteState(state);
 
     // 4) الآن فقط احذف الحساب نفسه.
     btn.innerHTML = 'جاري حذف الحساب... <span class="spinner"></span>';
     const { error: delErr } = await sb.rpc('delete_user');
-    if (delErr) return fail('حُذفت مشاريعك وملفاتك، لكن فشل حذف الحساب نفسه: '+delErr.message);
+    if (delErr) { console.error('Delete user error:', delErr.message); return fail('حُذفت مشاريعك وملفاتك، لكن فشل حذف الحساب نفسه.'); }
 
     clearDeleteState();
-    await sb.auth.signOut();
+    suppressLeaveWarning = true;
+    try { await signOutLocal(); } catch (e) { console.error('Sign out after delete error:', e && e.message); }
+    deleting = false;
+    currentUser = null;
+    reauthenticatedAt = 0;
     showScreen('successCard');
     setTimeout(() => {
       window.location.href = 'index.html';
     }, 5000);
   } catch (err) {
-    console.error('Delete error:', err);
-    fail(err.message || 'حدث خطأ غير معروف.');
+    console.error('Delete error:', err && err.message);
+    // رسائلنا الداخلية عربية أصلًا؛ أي خطأ آخر يُعرض بصياغة عربية عامة.
+    const knownArabic = err && typeof err.message === 'string' && /[\u0600-\u06FF]/.test(err.message);
+    fail(knownArabic ? err.message : 'حدث خطأ غير متوقع أثناء الحذف. تحقق من اتصالك وحاول مرة أخرى.');
   }
 }
 
