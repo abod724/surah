@@ -108,6 +108,7 @@
       </label>
     </div>
 
+    <div class="info-box hidden" id="resumeNotice"></div>
     <div style="text-align:center;">
       <button class="btn btn-danger" id="deleteBtn" onclick="deleteMyAccount()" disabled>
         🗑️ حذف حسابي نهائياً
@@ -213,6 +214,7 @@ async function init() {
       currentUser = session.user;
       document.getElementById('userEmail').textContent = currentUser.email || '—';
       showScreen('deleteCard');
+      showResumeNotice(loadDeleteState(currentUser.id));
       if (window.location.hash) {
         setTimeout(() => history.replaceState(null, '', window.location.pathname), 500);
       }
@@ -275,6 +277,29 @@ async function listAllOwnFiles(ownerId){
   }
   return paths;
 }
+// حالة حذف قابلة للاستئناف: تُحفظ محليًا مع مسارات الملفات
+// المتبقية، حتى لا تضيع عند فشل مرحلة لاحقة أو إغلاق الصفحة.
+const DELETE_STATE_KEY='resha-delete-account-state-v1';
+function loadDeleteState(userId){
+  try{
+    const st=JSON.parse(localStorage.getItem(DELETE_STATE_KEY)||'null');
+    if(st&&st.userId===userId&&Array.isArray(st.paths))return st;
+  }catch(e){}
+  return null;
+}
+function saveDeleteState(st){
+  st.updatedAt=Date.now();
+  try{localStorage.setItem(DELETE_STATE_KEY,JSON.stringify(st));}catch(e){}
+}
+function clearDeleteState(){try{localStorage.removeItem(DELETE_STATE_KEY);}catch(e){}}
+function showResumeNotice(st){
+  const el=document.getElementById('resumeNotice');
+  if(!st){el.classList.add('hidden');return;}
+  const stageNames={inventoried:'جرد الملفات',files:'حذف الملفات',projects:'حذف المشاريع',account:'حذف الحساب'};
+  el.textContent='⚠️ وجدنا عملية حذف سابقة لم تكتمل (آخر مرحلة: '+(stageNames[st.stage]||st.stage)+'، ملفات متبقية مسجلة: '+st.paths.length+'). أكّد الحذف واضغط الزر لاستئنافها من حيث توقفت.';
+  el.classList.remove('hidden');
+  document.getElementById('deleteBtn').innerHTML='🗑️ استئناف حذف حسابي نهائياً';
+}
 async function deleteMyAccount() {
   if (!currentUser) {
     showError('يجب تسجيل الدخول أولاً.');
@@ -286,8 +311,8 @@ async function deleteMyAccount() {
   btn.disabled = true;
   const fail=(msg)=>{
     btn.disabled=false;
-    btn.innerHTML='🗑️ حذف حسابي نهائياً';
-    showError(msg+' لم يُحذف حسابك. يمكنك إعادة المحاولة، وإن تكرر الخطأ تواصل مع الدعم.');
+    btn.innerHTML='🗑️ استئناف حذف حسابي نهائياً';
+    showError(msg+' لم يُحذف حسابك، وحالة العملية محفوظة على هذا الجهاز لاستئنافها عند إعادة المحاولة. إن تكرر الخطأ تواصل مع الدعم.');
   };
   try {
     // 1) اجمع مسارات ملفات مشاريعك قبل أي حذف.
@@ -296,17 +321,34 @@ async function deleteMyAccount() {
     if(listErr)return fail('تعذّر قراءة مشاريعك: '+listErr.message);
     const referenced=collectOwnStoragePaths(projects,currentUser.id);
     const listed=await listAllOwnFiles(currentUser.id);
-    const allPaths=Array.from(new Set(referenced.concat(listed)));
+    // ادمج مسارات محاولة سابقة لم تكتمل حتى لا تضيع ملفات
+    // حُذفت مشاريعها وبقيت هي.
+    const prior=loadDeleteState(currentUser.id);
+    const priorPaths=(prior?prior.paths:[]).filter((x)=>x.indexOf(currentUser.id+'/')===0&&x.indexOf('..')===-1);
+    let allPaths=Array.from(new Set(referenced.concat(listed,priorPaths)));
+    const state={userId:currentUser.id,stage:'inventoried',paths:allPaths.slice(),
+      projectIds:(projects||[]).map((x)=>x.id)};
+    saveDeleteState(state);
 
     // 2) احذف الملفات أولًا وتحقق من العدد المحذوف فعليًا.
     if(allPaths.length){
       btn.innerHTML = 'جاري حذف الملفات... <span class="spinner"></span>';
-      const { data: removed, error: rmErr } = await sb.storage.from('audio').remove(allPaths);
-      if(rmErr)return fail('تعذّر حذف ملفاتك من التخزين: '+rmErr.message);
-      if(!removed||removed.length<allPaths.length){
-        return fail('حُذف '+(removed?removed.length:0)+' من '+allPaths.length+' ملف فقط من التخزين.');
+      state.stage='files';saveDeleteState(state);
+      let remaining=allPaths.slice();
+      for(let i=0;i<allPaths.length;i+=100){
+        const chunk=allPaths.slice(i,i+100);
+        const { data: removed, error: rmErr } = await sb.storage.from('audio').remove(chunk);
+        const removedNames=new Set((removed||[]).map((f)=>f.name));
+        remaining=remaining.filter((x)=>!removedNames.has(x));
+        state.paths=remaining.slice();saveDeleteState(state);
+        if(rmErr)return fail('تعذّر حذف ملفاتك من التخزين: '+rmErr.message+' (متبقٍ مسجل: '+remaining.length+')');
       }
+      if(remaining.length){
+        return fail('حُذف '+(allPaths.length-remaining.length)+' من '+allPaths.length+' ملف فقط من التخزين، والمتبقي مسجل لاستئناف حذفه.');
+      }
+      allPaths=[];
     }
+    state.stage='projects';state.paths=[];saveDeleteState(state);
 
     // 3) احذف المشاريع وتحقق أنه لم يبقَ أي مشروع.
     btn.innerHTML = 'جاري حذف المشاريع... <span class="spinner"></span>';
@@ -315,12 +357,14 @@ async function deleteMyAccount() {
     const { data: remaining, error: verifyErr } = await sb.from('projects').select('id').eq('user_id', currentUser.id).limit(1);
     if(verifyErr)return fail('تعذّر التحقق من حذف مشاريعك: '+verifyErr.message);
     if(remaining&&remaining.length)return fail('ما زالت هناك مشاريع مرتبطة بحسابك لم تُحذف.');
+    state.stage='account';saveDeleteState(state);
 
     // 4) الآن فقط احذف الحساب نفسه.
     btn.innerHTML = 'جاري حذف الحساب... <span class="spinner"></span>';
     const { error: delErr } = await sb.rpc('delete_user');
     if (delErr) return fail('حُذفت مشاريعك وملفاتك، لكن فشل حذف الحساب نفسه: '+delErr.message);
 
+    clearDeleteState();
     await sb.auth.signOut();
     showScreen('successCard');
     setTimeout(() => {
