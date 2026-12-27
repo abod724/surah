@@ -267,7 +267,7 @@ body.dark-mode #themeBtn .theme-sun{display:block!important;color:#fbbf24}
         <div class="upload-text">اضغط لاختيار الصور أو الفيديوهات</div>
         <div class="upload-hint">حتى 30 عنصر</div>
       </div>
-      <input type="file" id="imageInput" accept="image/*,video/*" multiple style="display:none;">
+      <input type="file" id="imageInput" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime" multiple style="display:none;">
       <div class="images-grid" id="imagesGrid"></div>
       <div class="empty-hint" id="imagesEmpty">لا توجد وسائط بعد</div>
     </div>
@@ -478,7 +478,7 @@ body.dark-mode #themeBtn .theme-sun{display:block!important;color:#fbbf24}
             </div>
             <div class="upload-text">ارفع صورة الشعار</div>
           </div>
-          <input type="file" id="wmImageInput" accept="image/*" style="display:none;">
+          <input type="file" id="wmImageInput" accept="image/png,image/jpeg,image/webp" style="display:none;">
           <div id="wmPreviewInfo" class="music-info section-hidden"><span>✅ تم رفع الشعار</span><button class="music-remove" onclick="removeWmImage()">حذف</button></div>
         </div>
         <div class="option-group"><label class="option-label">الموضع</label><div class="option-buttons">
@@ -538,7 +538,7 @@ body.dark-mode #themeBtn .theme-sun{display:block!important;color:#fbbf24}
           </div>
           <div class="upload-text">رفع ملف صوتي</div>
         </div>
-        <input type="file" id="audioInput" accept="audio/*" style="display:none;">
+        <input type="file" id="audioInput" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac" style="display:none;">
         <div id="audioUploadInfo" class="music-info section-hidden"><span id="audioUploadName">ملف صوتي</span><button class="music-remove" onclick="removeAudioUpload()">حذف</button></div>
       </div>
       <div id="audioTab-music" class="section-hidden">
@@ -548,7 +548,7 @@ body.dark-mode #themeBtn .theme-sun{display:block!important;color:#fbbf24}
           </div>
           <div class="upload-text">رفع موسيقى خلفية</div>
         </div>
-        <input type="file" id="musicInput" accept="audio/*" style="display:none;">
+        <input type="file" id="musicInput" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,audio/aac" style="display:none;">
         <div id="musicInfo" class="music-info section-hidden"><span id="musicName">موسيقى</span><button class="music-remove" onclick="removeMusic()">حذف</button></div>
       </div>
     </div>
@@ -616,7 +616,7 @@ body.dark-mode #themeBtn .theme-sun{display:block!important;color:#fbbf24}
       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
     </button>
   </div>
-  <input type="file" id="cameraFileInput" accept="video/*" style="display:none;" onchange="handleCameraFileUpload(event)">
+  <input type="file" id="cameraFileInput" accept="video/mp4,video/webm,video/quicktime" style="display:none;" onchange="handleCameraFileUpload(event)">
 </div>
 
 <!-- CROP OVERLAY -->
