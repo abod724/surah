@@ -8,9 +8,11 @@
   if (typeof window === 'undefined') return;
 
   /* ═══ انتظر تحميل المونتاج ═══ */
+  var montageAttempts = 0;
   function waitForMontage() {
     if (typeof images === 'undefined' || typeof pushHistory === 'undefined') {
-      setTimeout(waitForMontage, 500);
+      if (++montageAttempts > 40) { console.warn('trim-crop: لم يجهز المونتاج'); return; }
+      setTimeout(waitForMontage, 250);
       return;
     }
     initTrimCrop();
@@ -20,6 +22,8 @@
     if (window._trimCropInitialized) return;
     window._trimCropInitialized = true;
     injectStyles();
+    setupDrag();
+    addTrimButtons();
     console.log('✅ القص الاحترافي جاهز');
   }
 
@@ -285,7 +289,7 @@
   window._trimCropOpen = function(index) {
     var item = images[index];
     if (!item || item.type !== 'video') {
-      alert('القص يعمل على الفيديو فقط');
+      if (typeof showToast === 'function') showToast('القص يعمل على الفيديو فقط');
       return;
     }
 
@@ -293,7 +297,12 @@
     trimState.item = item;
     trimState.index = index;
     trimState.videoEl = item.media || item.img;
-    trimState.duration = trimState.videoEl.duration || 0;
+    // فيديو كاميرا WebM قد يعطي duration=Infinity؛ المدة المقاسة
+    // originalDuration هي المرجع عندها.
+    var rawDuration = trimState.videoEl ? trimState.videoEl.duration : 0;
+    trimState.duration = (isFinite(rawDuration) && rawDuration > 0)
+      ? rawDuration
+      : (item.originalDuration || item.duration || 0);
     trimState.startTime = 0;
     trimState.endTime = trimState.duration;
 
@@ -319,17 +328,31 @@
   };
 
   /* ═══ بناء الصور المصغرة ═══ */
+  // الالتقاط بالتتابع: كل إطار ينتظر seeked قبل الانتقال للتالي،
+  // لأن إطلاقها دفعة واحدة يستبدل onseeked ويلغي ما قبله.
+  var thumbnailGeneration = 0;
   function buildThumbnails(src, duration) {
+    var generation = ++thumbnailGeneration;
     var container = document.getElementById('trimThumbnails');
     container.innerHTML = '';
 
     var THUMB_COUNT = 12;
+    function addPlaceholder() {
+      var cell = document.createElement('div');
+      cell.style.cssText = 'flex:1;height:100%;background:#334155;border-right:1px solid #1e293b;';
+      container.appendChild(cell);
+    }
+    if (!duration || !isFinite(duration) || duration <= 0) {
+      for (var k = 0; k < THUMB_COUNT; k++) addPlaceholder();
+      return;
+    }
+
     var video = document.createElement('video');
-    video.src = src;
     video.muted = true;
+    video.playsInline = true;
     video.preload = 'metadata';
 
-    video.onloadedmetadata = function() {
+    video.onloadedmetadata = async function() {
       var thumbWidth = 100;
       var thumbHeight = 80;
       var canvas = document.createElement('canvas');
@@ -337,45 +360,54 @@
       canvas.height = thumbHeight;
       var ctx = canvas.getContext('2d');
 
-      var loaded = 0;
-      var thumbnails = [];
-
-      function captureFrame(time, index) {
-        video.currentTime = time;
-        video.onseeked = function() {
+      for (var i = 0; i < THUMB_COUNT; i++) {
+        if (generation !== thumbnailGeneration) {
+          video.removeAttribute('src'); video.load();
+          return;
+        }
+        var t = Math.min((duration / THUMB_COUNT) * i, Math.max(0, duration - 0.1));
+        var captured = await new Promise(function(resolve) {
+          var done = false;
+          var timer = setTimeout(function() { finish(video.readyState >= 2); }, 1500);
+          function finish(ok) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            video.onseeked = null;
+            video.onerror = null;
+            resolve(ok);
+          }
+          video.onseeked = function() { finish(true); };
+          video.onerror = function() { finish(false); };
+          try { video.currentTime = t; } catch (e) { finish(false); }
+        });
+        if (generation !== thumbnailGeneration) {
+          video.removeAttribute('src'); video.load();
+          return;
+        }
+        if (captured) {
           try {
             ctx.drawImage(video, 0, 0, thumbWidth, thumbHeight);
-            thumbnails[index] = canvas.toDataURL('image/jpeg', 0.5);
-          } catch(e) {
-            thumbnails[index] = '';
-          }
-          loaded++;
-          if (loaded === THUMB_COUNT) {
-            thumbnails.forEach(function(url) {
-              var img = document.createElement('img');
-              img.src = url;
-              img.style.cssText = 'flex:1;height:100%;object-fit:cover;';
-              container.appendChild(img);
-            });
-          }
-        };
+            var img = document.createElement('img');
+            img.src = canvas.toDataURL('image/jpeg', 0.5);
+            img.alt = '';
+            img.style.cssText = 'flex:1;height:100%;object-fit:cover;';
+            container.appendChild(img);
+            continue;
+          } catch (e) { /* نضع خلية رمادية بدل إطار فاشل */ }
+        }
+        addPlaceholder();
       }
-
-      for (var i = 0; i < THUMB_COUNT; i++) {
-        var t = (duration / THUMB_COUNT) * i;
-        captureFrame(Math.min(t, duration - 0.1), i);
-      }
+      video.removeAttribute('src');
+      video.load();
     };
 
     video.onerror = function() {
-      // فشل: نضع صورة رمادية
-      for (var i = 0; i < THUMB_COUNT; i++) {
-        var img = document.createElement('div');
-        img.style.cssText = 'flex:1;height:100%;background:#334155;border-right:1px solid #1e293b;';
-        container.appendChild(img);
-      }
+      if (container.children.length) return;
+      for (var i = 0; i < THUMB_COUNT; i++) addPlaceholder();
     };
 
+    video.src = src;
     video.load();
   }
 
@@ -425,11 +457,18 @@
   /* ═══ السحب ═══ */
   var dragState = { active: false, side: null, startX: 0, startTime: 0, startEnd: 0 };
 
+  var dragSetupDone = false;
   function setupDrag() {
+    if (dragSetupDone) return;
     var handleLeft = document.getElementById('trimHandleLeft');
     var handleRight = document.getElementById('trimHandleRight');
     var selection = document.getElementById('trimSelection');
     var timeline = document.getElementById('trimTimeline');
+    if (!handleLeft || !handleRight || !selection || !timeline) {
+      if ((setupDrag._attempts = (setupDrag._attempts || 0) + 1) <= 40) setTimeout(setupDrag, 250);
+      return;
+    }
+    dragSetupDone = true;
 
     function getClientX(e) {
       return e.touches ? e.touches[0].clientX : e.clientX;
@@ -454,17 +493,22 @@
       var deltaX = getClientX(e) - dragState.startX;
       var deltaTime = (deltaX / timeline.clientWidth) * trimState.duration;
 
+      var preview = document.getElementById('trimVideoPreview');
+      var previewTime;
       if (dragState.side === 'left') {
         var newStart = Math.max(0, Math.min(trimState.endTime - 0.3, dragState.startTime + deltaTime));
         trimState.startTime = newStart;
-        trimState.videoEl.currentTime = newStart;
+        previewTime = newStart;
       } else if (dragState.side === 'right') {
         var newEnd = Math.max(trimState.startTime + 0.3, Math.min(trimState.duration, dragState.startEnd + deltaTime));
         trimState.endTime = newEnd;
-        trimState.videoEl.currentTime = newEnd;
+        previewTime = newEnd;
       }
-
-      document.getElementById('trimCurrentTime').textContent = formatTime(trimState.videoEl.currentTime);
+      // حرّك إطار المعاينة الظاهر للمستخدم، لا فيديو المشروع الأصلي.
+      if (preview && previewTime !== undefined) {
+        try { preview.currentTime = previewTime; } catch (e) {}
+        document.getElementById('trimCurrentTime').textContent = formatTime(previewTime);
+      }
       updateSelection();
     }
 
@@ -518,7 +562,8 @@
   window._trimCropReset = function() {
     trimState.startTime = 0;
     trimState.endTime = trimState.duration;
-    trimState.videoEl.currentTime = 0;
+    var preview = document.getElementById('trimVideoPreview');
+    if (preview) { try { preview.currentTime = 0; } catch (e) {} }
     updateSelection();
     document.getElementById('trimCurrentTime').textContent = '00:00.0';
   };
@@ -545,14 +590,15 @@
       item._trimEnd = trimState.endTime;
 
       // السحب في المونتاج يحترم الوقت
-      if (item.speed !== undefined) {
-        item.duration = (trimState.endTime - trimState.startTime) / (item.speed || 1);
+      var playbackRate = item.playbackRate !== undefined ? item.playbackRate : (item.speed || 1);
+      if (item.customDuration) {
+        if (typeof showToast === 'function') showToast('المدة المخصصة (' + item.customDuration + ' ث) باقية رغم القص');
       } else {
-        item.duration = trimState.endTime - trimState.startTime;
+        item.duration = (trimState.endTime - trimState.startTime) / playbackRate;
       }
 
       if (typeof pushHistory === 'function') pushHistory();
-      if (typeof showToast === 'function') showToast('✅ تم حفظ القص (' + item.duration.toFixed(1) + ' ثانية)');
+      if (!item.customDuration && typeof showToast === 'function') showToast('✅ تم حفظ القص (' + item.duration.toFixed(1) + ' ثانية)');
 
       if (typeof renderImagesGrid === 'function') renderImagesGrid();
       if (typeof updateInfo === 'function') updateInfo();
@@ -560,7 +606,7 @@
       window._trimCropClose();
     } catch(err) {
       console.error(err);
-      alert('فشل الحفظ');
+      if (typeof showToast === 'function') showToast('فشل حفظ القص');
     } finally {
       btn.disabled = false;
       btn.textContent = '✅ تطبيق';
@@ -569,6 +615,7 @@
 
   /* ═══ إغلاق ═══ */
   window._trimCropClose = function() {
+    thumbnailGeneration++;
     var video = document.getElementById('trimVideoPreview');
     if (video) {
       video.pause();
@@ -597,14 +644,17 @@
       if (card.querySelector('.trim-quick-btn')) return;
 
       var btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'trim-quick-btn';
       btn.innerHTML = '✂️';
+      btn.title = 'قص الفيديو';
+      btn.setAttribute('aria-label', 'قص الفيديو');
       btn.style.cssText = `
         position: absolute;
         bottom: 4px;
         left: 4px;
-        width: 28px;
-        height: 28px;
+        width: 36px;
+        height: 36px;
         background: #10b981;
         color: #fff;
         border: 2px solid #fff;
@@ -629,28 +679,8 @@
     });
   }
 
-  /* ═══ راقب التغييرات ═══ */
-  var observer = new MutationObserver(function() {
-    setTimeout(addTrimButtons, 100);
-  });
-
-  setTimeout(function() {
-    var grid = document.getElementById('imagesGrid');
-    if (grid) {
-      observer.observe(grid, { childList: true, subtree: true });
-    }
-    addTrimButtons();
-  }, 1000);
-
-  // أضف الأزرار كل مرة نضيف صورة
-  var origRenderImagesGrid = window.renderImagesGrid;
-  if (typeof window.renderImagesGrid === 'function') {
-    var _orig = window.renderImagesGrid;
-    window.renderImagesGrid = function() {
-      _orig.apply(this, arguments);
-      setTimeout(addTrimButtons, 50);
-    };
-  }
+  document.addEventListener('resha:gridRendered', addTrimButtons);
+  document.addEventListener('resha:historyChanged', addTrimButtons);
 
   /* ═══ دعم الإغلاق بـ Escape ═══ */
   document.addEventListener('keydown', function(e) {
@@ -659,10 +689,6 @@
     }
   });
 
-  /* ═══ بدء التشغيل ═══ */
-  setTimeout(function() {
-    waitForMontage();
-    setupDrag();
-  }, 500);
+  waitForMontage();
 
 })();
