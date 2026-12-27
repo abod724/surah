@@ -230,7 +230,51 @@ function toggleDeleteBtn() {
   document.getElementById('deleteBtn').disabled = !checked;
 }
 
-// الحذف الفعلي
+// الحذف الفعلي: كل خطوة تُتحقق فعليًا، وأي فشل يوقف العملية
+// قبل حذف الحساب نفسه، مع رسالة واضحة وإمكان إعادة المحاولة.
+function storagePathFromUrl(url){
+  if(typeof url!=='string')return null;
+  const m=url.match(/\/storage\/v1\/object\/(?:public|sign)\/audio\/([^?#]+)/);
+  if(!m)return null;
+  try{
+    const path=decodeURIComponent(m[1]);
+    return (path&&path.indexOf('..')===-1)?path:null;
+  }catch(e){return null;}
+}
+function collectOwnStoragePaths(projects,ownerId){
+  const found=new Set();
+  const add=(path)=>{if(path&&path.indexOf(ownerId+'/')===0&&path.indexOf('..')===-1)found.add(path);};
+  const addUrl=(url)=>add(storagePathFromUrl(url));
+  (projects||[]).forEach((proj)=>{
+    const data=proj&&proj.data;
+    if(!data||typeof data!=='object')return;
+    const sp=data.storagePaths||{};
+    ['audio','video'].forEach((k)=>Object.values(sp[k]||{}).forEach(add));
+    add(sp.watermark);
+    Object.values(data.audioUrls||{}).forEach(addUrl);
+    Object.values(data.videoUrls||{}).forEach(addUrl);
+    if(data.watermark)addUrl(data.watermark.imageUrl);
+    (Array.isArray(data.images)?data.images:[]).forEach((im)=>{if(im)addUrl(im.src);});
+  });
+  return Array.from(found);
+}
+async function listAllOwnFiles(ownerId){
+  // جرد ملفات مجلد المستخدم (بما فيها مجلدات فرعية مستوى واحد)
+  // مع التحقق من أخطاء كل استدعاء بدل تجاهلها.
+  const paths=[];
+  const { data: entries, error } = await sb.storage.from('audio').list(ownerId,{limit:1000});
+  if(error)throw new Error('تعذّر جرد ملفاتك في التخزين: '+error.message);
+  for(const entry of (entries||[])){
+    if(entry.id===null){
+      const { data: inner, error: innerErr } = await sb.storage.from('audio').list(ownerId+'/'+entry.name,{limit:1000});
+      if(innerErr)throw new Error('تعذّر جرد مجلد ملفاتك: '+innerErr.message);
+      (inner||[]).forEach((f)=>{if(f.id!==null)paths.push(ownerId+'/'+entry.name+'/'+f.name);});
+    } else {
+      paths.push(ownerId+'/'+entry.name);
+    }
+  }
+  return paths;
+}
 async function deleteMyAccount() {
   if (!currentUser) {
     showError('يجب تسجيل الدخول أولاً.');
@@ -240,62 +284,51 @@ async function deleteMyAccount() {
 
   const btn = document.getElementById('deleteBtn');
   btn.disabled = true;
-  btn.innerHTML = 'جاري حذف المشاريع... <span class="spinner"></span>';
-
+  const fail=(msg)=>{
+    btn.disabled=false;
+    btn.innerHTML='🗑️ حذف حسابي نهائياً';
+    showError(msg+' لم يُحذف حسابك. يمكنك إعادة المحاولة، وإن تكرر الخطأ تواصل مع الدعم.');
+  };
   try {
-    // 1) احذف كل مشاريع المستخدم
-    const { error: projErr } = await sb.from('projects').delete().eq('user_id', currentUser.id);
-    if (projErr) console.warn('Projects delete:', projErr);
+    // 1) اجمع مسارات ملفات مشاريعك قبل أي حذف.
+    btn.innerHTML = 'جاري جرد مشاريعك وملفاتك... <span class="spinner"></span>';
+    const { data: projects, error: listErr } = await sb.from('projects').select('id,data').eq('user_id', currentUser.id);
+    if(listErr)return fail('تعذّر قراءة مشاريعك: '+listErr.message);
+    const referenced=collectOwnStoragePaths(projects,currentUser.id);
+    const listed=await listAllOwnFiles(currentUser.id);
+    const allPaths=Array.from(new Set(referenced.concat(listed)));
 
-    // 2) احذف كل ملفات المستخدم من Storage
-    btn.innerHTML = 'جاري حذف الملفات... <span class="spinner"></span>';
-    try {
-      const { data: folders } = await sb.storage.from('audio').list(currentUser.id);
-      if (folders && folders.length > 0) {
-        // احذف بشكل متداخل لأن بعض الملفات قد تكون داخل مجلدات
-        const pathsToDelete = [];
-        for (const f of folders) {
-          if (f.id === null) {
-            // مجلد فرعي
-            const { data: innerFiles } = await sb.storage.from('audio').list(currentUser.id + '/' + f.name);
-            if (innerFiles) {
-              innerFiles.forEach(inf => pathsToDelete.push(currentUser.id + '/' + f.name + '/' + inf.name));
-            }
-          } else {
-            pathsToDelete.push(currentUser.id + '/' + f.name);
-          }
-        }
-        if (pathsToDelete.length > 0) {
-          await sb.storage.from('audio').remove(pathsToDelete);
-        }
+    // 2) احذف الملفات أولًا وتحقق من العدد المحذوف فعليًا.
+    if(allPaths.length){
+      btn.innerHTML = 'جاري حذف الملفات... <span class="spinner"></span>';
+      const { data: removed, error: rmErr } = await sb.storage.from('audio').remove(allPaths);
+      if(rmErr)return fail('تعذّر حذف ملفاتك من التخزين: '+rmErr.message);
+      if(!removed||removed.length<allPaths.length){
+        return fail('حُذف '+(removed?removed.length:0)+' من '+allPaths.length+' ملف فقط من التخزين.');
       }
-    } catch (storageErr) {
-      console.warn('Storage delete warning:', storageErr);
     }
 
-    // 3) احذف الحساب نفسه باستخدام دالة SQL
+    // 3) احذف المشاريع وتحقق أنه لم يبقَ أي مشروع.
+    btn.innerHTML = 'جاري حذف المشاريع... <span class="spinner"></span>';
+    const { error: projErr } = await sb.from('projects').delete().eq('user_id', currentUser.id);
+    if(projErr)return fail('تعذّر حذف مشاريعك: '+projErr.message);
+    const { data: remaining, error: verifyErr } = await sb.from('projects').select('id').eq('user_id', currentUser.id).limit(1);
+    if(verifyErr)return fail('تعذّر التحقق من حذف مشاريعك: '+verifyErr.message);
+    if(remaining&&remaining.length)return fail('ما زالت هناك مشاريع مرتبطة بحسابك لم تُحذف.');
+
+    // 4) الآن فقط احذف الحساب نفسه.
     btn.innerHTML = 'جاري حذف الحساب... <span class="spinner"></span>';
     const { error: delErr } = await sb.rpc('delete_user');
-    if (delErr) {
-      // إذا فشل الحذف عبر RPC، نحاول الطريقة البديلة
-      console.warn('RPC delete_user failed:', delErr);
-      throw new Error('فشل حذف الحساب: ' + delErr.message);
-    }
+    if (delErr) return fail('حُذفت مشاريعك وملفاتك، لكن فشل حذف الحساب نفسه: '+delErr.message);
 
-    // 4) سجل خروج المستخدم
     await sb.auth.signOut();
-
-    // 5) اعرض شاشة النجاح
     showScreen('successCard');
     setTimeout(() => {
       window.location.href = 'index.html';
     }, 5000);
-
   } catch (err) {
     console.error('Delete error:', err);
-    btn.disabled = false;
-    btn.innerHTML = '🗑️ حذف حسابي نهائياً';
-    showError(err.message || 'حدث خطأ غير معروف');
+    fail(err.message || 'حدث خطأ غير معروف.');
   }
 }
 
