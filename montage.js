@@ -2943,7 +2943,36 @@ function collectProjectStoragePaths(data,ownerId){
   });
   return out;
 }
+// مسارات قديمة لم تعد مرتبطة بعد تحديث ناجح: القديم ناقص الجديد،
+// مقيدة بملكية صاحب المشروع حتى لا يُحذف ملف مشروع/مستخدم آخر.
+function staleStoragePaths(oldPaths,newPaths,ownerId){
+  var keep={};
+  (newPaths||[]).forEach(function(x){keep[x]=true;});
+  var seen={},out=[];
+  (oldPaths||[]).forEach(function(x){
+    if(!x||keep[x]||seen[x])return;
+    if(ownerId&&x.indexOf(ownerId+'/')!==0)return;
+    if(x.indexOf('..')>-1)return;
+    seen[x]=true;out.push(x);
+  });
+  return out;
+}
 // __PURE_END__
+
+// حذف مجموعة مسارات من Storage مع تحقق من العدد المحذوف فعليًا.
+async function removeStoragePaths(paths){
+  var unique=Array.from(new Set((paths||[]).filter(Boolean)));
+  if(!unique.length)return {removed:0,failed:[]};
+  var removedNames={};
+  for(var i=0;i<unique.length;i+=100){
+    var chunk=unique.slice(i,i+100);
+    var r=await sb.storage.from('audio').remove(chunk);
+    if(r.error)throw r.error;
+    (r.data||[]).forEach(function(f){if(f&&f.name)removedNames[f.name]=true;});
+  }
+  var failed=unique.filter(function(x){return !removedNames[x];});
+  return {removed:unique.length-failed.length,failed:failed};
+}
 
 // حل رابط ملف محفوظ: نفضّل رابطًا موقّعًا قصير العمر متى عرفنا
 // المسار، ونسقط للرابط العام القديم عند أي فشل حتى لا تنكسر
@@ -2983,7 +3012,7 @@ async function uploadFileToStorage(fileOrBlob,prefix){
     else if(fileOrBlob.type.indexOf('webm')>-1)ext='webm';
     else{var m=fileOrBlob.type.match(/\/([a-z0-9]+)/i);if(m&&m[1])ext=m[1];}
   }
-  var fn=currentUser.id+'/'+prefix+'-'+Date.now()+'.'+ext;
+  var fn=currentUser.id+'/'+prefix+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,10)+'.'+ext;
   var r=await sb.storage.from('audio').upload(fn,fileOrBlob,{contentType:fileOrBlob.type||'application/octet-stream',upsert:false});
   if(r.error)throw r.error;
   return sb.storage.from('audio').getPublicUrl(fn).data.publicUrl;
@@ -3056,11 +3085,24 @@ async function saveProject(){
   var btnOriginalHTML=btn.innerHTML;
   btn.disabled=true;btn.setAttribute('aria-busy','true');
   showLoading('جاري رفع الملفات...');
+  var uploadedPaths=[];      // ملفات رُفعت في هذه المحاولة فقط
+  var oldProjectPaths=[];    // مسارات المشروع قبل التحديث
+  var prevWatermarkUrl=watermark?watermark.imageUrl:null;
+  var saveCommitted=false;
   try{
+    // قبل أي رفع: اجرد مسارات النسخة المحفوظة الحالية حتى نحذف
+    // القديمة بعد نجاح التحديث فقط، ولا نمس ملفات مشاريع أخرى.
+    if(currentProjectId){
+      var existing=await sb.from('projects').select('data')
+        .eq('id',currentProjectId).eq('user_id',currentUser.id).single();
+      if(existing.error)throw new Error('تعذّر قراءة بيانات المشروع الحالي قبل التحديث: '+existing.error.message);
+      oldProjectPaths=collectProjectStoragePaths(existing.data&&existing.data.data,currentUser.id);
+    }
     // أي فشل رفع يوقف الحفظ برسالة واضحة بدل حفظ مشروع ناقص بصمت.
     var audioUrls={},audioPaths={};
     async function uploadAudioWithPath(kind,blob,prefix){
       var up=await uploadFileToStorageWithPath(blob,prefix);
+      if(up.path)uploadedPaths.push(up.path);
       audioUrls[kind]=up.url;audioPaths[kind]=up.path;
     }
     function keepLoadedAudio(kind){
@@ -3088,6 +3130,7 @@ async function saveProject(){
         showLoading('رفع فيديو '+(i+1)+'...');
         try{
           var vup=await uploadFileToStorageWithPath(it.blob,'video-'+i);
+          if(vup.path)uploadedPaths.push(vup.path);
           videoUrls[i]=vup.url;videoPaths[i]=vup.path;
         } catch(e){
           throw new Error('فشل رفع الفيديو رقم '+(i+1)+': '+((e&&e.message)||'خطأ في الرفع')+' — لم يُحفظ المشروع، أعد المحاولة');
@@ -3117,6 +3160,7 @@ async function saveProject(){
         var blob=await new Promise(function(res){wmCanvas.toBlob(function(b){res(b);},'image/png');});
         if(!blob)throw new Error('تعذّر تجهيز صورة الشعار للحفظ');
         var wup=await uploadFileToStorageWithPath(blob,'wm');
+        if(wup.path)uploadedPaths.push(wup.path);
         wmImgUrl=wup.url;wmPath=wup.path;
         watermark.imageUrl=wmImgUrl;
       } else {
@@ -3141,16 +3185,42 @@ async function saveProject(){
       r=await sb.from('projects').insert(payload).select().single();
     }
     if(r.error)throw r.error;
+    saveCommitted=true;
     currentProjectId=r.data.id;
+    // نجح تحديث البيانات: الآن فقط احذف ملفات النسخة القديمة التي
+    // لم تعد مرتبطة بالمشروع، وأبلغ صراحة عند نجاح جزئي.
+    var stale=staleStoragePaths(oldProjectPaths,collectProjectStoragePaths(data,currentUser.id),currentUser.id);
+    var staleWarning='';
+    if(stale.length){
+      try{
+        var cleanup=await removeStoragePaths(stale);
+        if(cleanup.failed.length)staleWarning='حُفظ المشروع، لكن تعذّر حذف '+cleanup.failed.length+' ملف قديم من التخزين؛ قد تتراكم ملفات يتيمة.';
+      }catch(cleanupErr){
+        staleWarning='حُفظ المشروع، لكن تعذّر حذف ملفاته القديمة من التخزين: '+((cleanupErr&&cleanupErr.message)||'خطأ');
+      }
+    }
     lastLoadedAudioUrls=audioUrls;
     lastLoadedVideoUrls=videoUrls;
     lastLoadedStoragePaths=data.storagePaths;
     if(typeof clearLocalDraft==='function')await clearLocalDraft();
     markProjectClean('محفوظ في حسابك');
-    showToast('تم حفظ المشروع ✅');
+    showToast(staleWarning||'تم حفظ المشروع ✅');
   } catch(err){
-    if(err.message==='تم الإلغاء')showToast('تم إلغاء الحفظ');
-    else showToast('فشل الحفظ: '+(err.message||'خطأ'));
+    // فشلت المحاولة قبل اعتماد البيانات: نظّف ملفاتها الجديدة حتى
+    // لا تبقى يتيمة، دون مس ملفات النسخة المحفوظة السابقة.
+    var orphanWarning='';
+    if(!saveCommitted&&uploadedPaths.length){
+      var orphans=staleStoragePaths(uploadedPaths,oldProjectPaths,currentUser.id);
+      if(watermark&&watermark.imageUrl!==prevWatermarkUrl)watermark.imageUrl=prevWatermarkUrl;
+      if(orphans.length){
+        try{
+          var oc=await removeStoragePaths(orphans);
+          if(oc.failed.length)orphanWarning=' وتعذّر تنظيف '+oc.failed.length+' ملف من المحاولة الفاشلة.';
+        }catch(ocErr){orphanWarning=' وتعذّر تنظيف ملفات المحاولة الفاشلة من التخزين.';}
+      }
+    }
+    if(err.message==='تم الإلغاء')showToast('تم إلغاء الحفظ'+orphanWarning);
+    else showToast('فشل الحفظ: '+(err.message||'خطأ')+orphanWarning);
   } finally {
     hideLoading();btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=btnOriginalHTML;
   }
@@ -3462,14 +3532,26 @@ async function loadGallery(){
     var search=document.getElementById('gallerySearch').value.trim();
     var sortBy=document.getElementById('gallerySort').value;
 
-    // ✅ 1. جلب المحظورين (اتجاهين)
+    // ✅ 1. جلب المحظورين (اتجاهين) — سياسة آمنة: فشل الخدمة
+    // لا يعني قائمة فارغة؛ لا نعرض المعرض حتى لا تظهر مشاريع
+    // مستخدمين محظورين. الحل الجذري فلترة خادمية (انظر supabase/README).
     var blockedIds=[];
-    try{
-      var blockR=await sb.rpc('get_blocked_users');
-      if(!blockR.error&&blockR.data){
-        blockedIds=blockR.data.map(function(b){return b.blocked_user_id;});
+    if(currentUser){
+      var blockR=null;
+      try{blockR=await sb.rpc('get_blocked_users');}
+      catch(e){blockR={error:e};}
+      if(!blockR||blockR.error||!Array.isArray(blockR.data)){
+        console.warn('تعذّر جلب قائمة الحظر:',blockR&&blockR.error);
+        list.innerHTML='';
+        var failHint=document.createElement('div');failHint.className='empty-hint';
+        failHint.textContent='تعذّر التحقق من قائمة الحظر، فأوقفنا تحميل المعرض حمايةً لك. ';
+        var retryBtn=document.createElement('button');retryBtn.type='button';
+        retryBtn.textContent='إعادة المحاولة';retryBtn.onclick=function(){loadGallery();};
+        failHint.appendChild(retryBtn);list.appendChild(failHint);
+        return;
       }
-    } catch(e){ console.warn('تعذّر جلب قائمة الحظر:',e); }
+      blockedIds=blockR.data.map(function(b){return b.blocked_user_id;}).filter(Boolean);
+    }
 
     // ✅ 2. بناء الاستعلام
     var query=sb.from('projects')
@@ -4451,6 +4533,7 @@ var DRAFT_STORE='drafts';
 var DRAFT_KEY='current';
 var draftSaveTimer=null;
 var draftSaveInFlight=false;
+var draftSaveQueued=false;
 var draftErrorShown=false;
 var draftOffered=false;
 function openDraftDb(){
@@ -4467,12 +4550,21 @@ function openDraftDb(){
 function draftDbOp(mode,action){
   return openDraftDb().then(function(db){
     return new Promise(function(resolve,reject){
-      var tx=db.transaction(DRAFT_STORE,mode);
-      var req=action(tx.objectStore(DRAFT_STORE));
-      req.onsuccess=function(){resolve(req.result);};
-      req.onerror=function(){reject(req.error);};
-      tx.oncomplete=function(){db.close();};
-      tx.onerror=function(){reject(tx.error);};
+      var settled=false,result;
+      function done(fn,val){if(settled)return;settled=true;try{db.close();}catch(e){}fn(val);}
+      var tx;
+      try{tx=db.transaction(DRAFT_STORE,mode);}
+      catch(e){done(reject,e);return;}
+      var req;
+      try{req=action(tx.objectStore(DRAFT_STORE));}
+      catch(e){try{tx.abort();}catch(_){}done(reject,e);return;}
+      // نجاح الطلب وحده لا يضمن اكتمال المعاملة؛ لا نعلن النجاح
+      // إلا عند transaction.oncomplete.
+      req.onsuccess=function(){result=req.result;};
+      req.onerror=function(){/* tx.onerror/onabort يرفضان */};
+      tx.oncomplete=function(){done(resolve,result);};
+      tx.onerror=function(){done(reject,tx.error||req.error||new Error('فشلت معاملة IndexedDB'));};
+      tx.onabort=function(){done(reject,tx.error||req.error||new Error('أُلغيت معاملة IndexedDB'));};
     });
   });
 }
@@ -4512,7 +4604,8 @@ function hasDraftableWork(){
   return images.length>0||textElements.length>0||stickers.length>0||!!recordedAudioBlob||!!audioUpload||!!musicFile;
 }
 async function saveLocalDraft(){
-  if(draftSaveInFlight||!projectDirty)return;
+  if(draftSaveInFlight){draftSaveQueued=true;return;}
+  if(!projectDirty)return;
   if(!hasDraftableWork())return;
   draftSaveInFlight=true;
   try{
@@ -4526,9 +4619,15 @@ async function saveLocalDraft(){
       draftErrorShown=true;
       showToast('تعذر حفظ المسودة المحلية (قد تكون المساحة ممتلئة)؛ التحرير مستمر، احفظ في حسابك قريبًا');
     }
-  }finally{draftSaveInFlight=false;}
+  }finally{
+    draftSaveInFlight=false;
+    // تعديلات حدثت أثناء الحفظ: أعد الحفظ فورًا بأحدث حالة حتى
+    // لا يضيع آخر تعديل.
+    if(draftSaveQueued){draftSaveQueued=false;if(projectDirty)saveLocalDraft();}
+  }
 }
 function scheduleDraftSave(){
+  if(draftSaveInFlight)draftSaveQueued=true;
   if(draftSaveTimer)clearTimeout(draftSaveTimer);
   draftSaveTimer=setTimeout(saveLocalDraft,800);
 }

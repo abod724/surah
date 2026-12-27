@@ -348,6 +348,11 @@ create index if not exists projects_public_gallery_idx
   where is_public and not is_hidden;
 create index if not exists likes_project_idx   on public.likes (project_id);
 create index if not exists reports_project_idx on public.reports (project_id);
+-- فهارس مفاتيح خارجية ناقصة ظهرت في فحص قاعدة البيانات الحي
+-- (likes.user_id وreports.reporter_id)؛ if not exists يمنع التكرار
+-- إن كانت موجودة فعليًا. الملف مقترح غير مطبق.
+create index if not exists likes_user_idx       on public.likes (user_id);
+create index if not exists reports_reporter_idx on public.reports (reporter_id);
 create index if not exists blocks_blocker_idx  on public.blocks (blocker_id);
 create index if not exists blocks_blocked_idx  on public.blocks (blocked_id);
 
