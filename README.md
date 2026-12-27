@@ -15,8 +15,6 @@
   وتصدير فيديو وصور.
 - `trim-crop.js` — قص الفيديو بخط زمني ومصغّرات.
 - `filters-speeds.js` — فلاتر الألوان وسرعات تشغيل الفيديو.
-- `montage-dev.html` — نسخة تطوير قديمة مدمجة في ملف واحد، غير
-  مرتبطة من الموقع؛ بقيت كما هي بانتظار قرار تحديثها أو حذفها.
 - `about.html` / `privacy.html` / `terms.html` /
   `delete-account.html` — صفحات تعريفية وقانونية وحذف حساب.
 - `manifest.json` وأيقونات `resha-192.png` / `resha-512.png` — PWA.
